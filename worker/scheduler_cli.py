@@ -1,7 +1,7 @@
 """CLI entry point for the shared per-user workflow scheduler."""
 
 from utils.supabase_client import create_server_client
-from utils.workflow_dispatch import dispatch_workflow
+from utils.workflow_dispatch import WorkflowDispatchError, dispatch_workflow
 from worker.scheduler import Scheduler
 
 
@@ -20,4 +20,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except WorkflowDispatchError as exc:
+        raise SystemExit(str(exc)) from None
+    except Exception as exc:  # El registro puede ser público: solo el tipo de error.
+        raise SystemExit(f"[Scheduler] Error: {type(exc).__name__}") from None

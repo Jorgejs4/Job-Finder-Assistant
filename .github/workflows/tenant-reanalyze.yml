@@ -20,8 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      TENANT_USER_ID: ${{ inputs.user_id }}
-      TENANT_CONFIG_JSON: ${{ inputs.config_json }}
+      # Usuario y configuración se leen del evento: el entorno se imprime en el registro.
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

@@ -43,3 +43,7 @@ El scheduler debe ejecutarse como proceso backend con `Scheduler(create_server_c
 El punto de integración del worker es `TenantWorker`: inyecta scrapers y analizador para producción o tests, y limita toda lectura/escritura a `TenantRepository(client, user_id)`. La caché exige `content_hash` y `analysis_hash`; el worker nunca usa el pipeline SQLite/GitHub legado.
 
 Por cada oferta nueva, el worker hace dos llamadas a Gemini: puntuación y detalles (salario, experiencia y consejos). Si fallan los detalles, guarda la puntuación con `details_pending` y lo reintenta en la siguiente ejecución. El CV y la carta ya no se generan aquí: se crean bajo demanda en la web.
+
+## Registros de Actions
+
+En un repositorio público los registros los ve cualquiera. `worker/private_logs.py` descarta la salida del worker y solo publica recuentos o el tipo de error; el detalle se guarda en `job_runs` y se ve en la web, en Búsquedas. No pongas `inputs` en el `env` de los workflows: GitHub lo imprime.

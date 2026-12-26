@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from io import BytesIO
 from pathlib import PurePosixPath
 from typing import Any, Callable, Iterable
@@ -12,6 +11,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from utils.tenant_repository import Job, JobRun, TenantRepository
 from utils.workflow_config import WorkflowConfig
+from worker.private_logs import run_private, workflow_inputs
 
 
 def _hash(value: Any) -> str:
@@ -181,18 +181,17 @@ class TenantWorker:
         ))
 
 
-def main() -> None:
+def main() -> dict[str, int]:
     """CLI entry point used by Actions; all credentials come from environment secrets."""
-    import json as json_module
     from scrapers.jobspy_scraper import JobSpyScraper
     from utils.gemini_client import GeminiClient
     from utils.cv_storage import CVStorage
     from utils.supabase_client import create_server_client
 
-    user_id = os.environ.get("TENANT_USER_ID", "").strip()
-    settings = WorkflowConfig.model_validate(json_module.loads(os.environ.get("TENANT_CONFIG_JSON", "{}")))
+    user_id, raw_config = workflow_inputs()
+    settings = WorkflowConfig.model_validate(raw_config)
     if not user_id:
-        raise SystemExit("TENANT_USER_ID es obligatorio")
+        raise SystemExit("Falta el usuario de la búsqueda.")
     gemini = GeminiClient()
 
     client = create_server_client()
@@ -225,7 +224,7 @@ def main() -> None:
     if not profile_cv_path and worker_profile:
         profile_cv_path = (worker_profile.preferences or {}).get("cv_path")
     if not worker_profile:
-        raise SystemExit(f"No existe user_profiles para TENANT_USER_ID={user_id}.")
+        raise SystemExit("El usuario indicado no tiene perfil en Supabase.")
     if not profile_cv_path:
         raise SystemExit(
             "El perfil existe pero no tiene cv_path. Comprueba que GitHub Actions "
@@ -275,8 +274,8 @@ def main() -> None:
         analyzer=lambda job, config: analyze_job(gemini, cv_text, job, config),
         cv_loader=load_cv,
     )
-    print(worker.run(settings))
+    return worker.run(settings)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(run_private(main))
