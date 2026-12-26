@@ -94,8 +94,8 @@ verify = conn.execute("""
     SELECT COUNT(*) as c FROM jobs
     WHERE archived = 0
     AND work_mode IN ('Presencial', 'Híbrido')
-    AND (location IS NULL OR location NOT LIKE '%madrid%')
-""").fetchone()
+    AND (location IS NULL OR lower(location) NOT LIKE ?)
+""", (f"%{USER_CITY}%",)).fetchone()
 print(f"  Presencial/Hibrido fuera de tu ciudad sin archivar: {verify['c']}")
 
 # How many total archived now?
