@@ -6,7 +6,7 @@ import { afterSaving, canDownload, current, initialState, liveClaims, removeClai
 
 const version = (patch: Partial<StudioVersion> = {}): StudioVersion => ({
   id: "v1", job_id: "j", kind: "cv", version: 1, language: "es", content: sampleBase, claims: [], missing_skills: [], origin: "gemini",
-  instruction: null, parent_id: null, base_cv_id: "b", offer_text: "", created_at: "2026-01-01", outdated: false, ...patch,
+  instruction: null, parent_id: null, base_cv_id: "b", offer_text: "", created_at: "2026-01-01", outdated: false, untranslated: false, ...patch,
 });
 const data = (versions = [version()]): StudioData => ({
   job: { id: "j", title: "T", company: "C", description: "", tech: [] }, base: { content: sampleBase, facts: [], hasPhoto: false }, versions, offerText: "",
@@ -44,6 +44,15 @@ describe("descarga", () => {
     expect(liveClaims(state)).toHaveLength(1);
     expect(canDownload(state)).toBe(false);
     expect(canDownload(studioReducer(initialState, { type: "loaded", data: data([version({ outdated: true })]) }))).toBe(false);
+  });
+});
+
+describe("finished", () => {
+  it("termina una tarea sin deshacer la versión recién guardada", () => {
+    const saved = studioReducer(loaded, { type: "saved", version: version({ id: "v2", version: 2 }) });
+    const done = studioReducer(studioReducer(saved, { type: "started", task: "pdf" }), { type: "finished" });
+    expect(done.busy).toBeNull();
+    expect(current(done)!.id).toBe("v2");
   });
 });
 

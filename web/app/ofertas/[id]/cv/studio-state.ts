@@ -17,6 +17,7 @@ export type StudioEvent =
   | { type: "edited"; content: Content }
   | { type: "discarded" }
   | { type: "started"; task: string }
+  | { type: "finished" }
   | { type: "saved"; version: StudioVersion }
   | { type: "failed"; message: string };
 
@@ -42,6 +43,7 @@ export function studioReducer(state: StudioState, event: StudioEvent): StudioSta
     }
     case "discarded": return { ...state, error: null, drafts: { ...state.drafts, [state.kind]: null } };
     case "started": return { ...state, busy: event.task, error: null };
+    case "finished": return { ...state, busy: null };
     case "failed": return { ...state, busy: null, error: event.message };
     case "saved": return {
       ...state, busy: null, error: null,

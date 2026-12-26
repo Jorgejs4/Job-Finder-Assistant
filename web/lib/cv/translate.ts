@@ -67,9 +67,13 @@ function isFaithful(source: string, text: string): boolean {
     && digits(source) === digits(text) && addresses(source).every((address) => text.includes(address));
 }
 
-/** Traduce al inglés lo que falte en `known`. Lo que no supere la comprobación se queda como estaba. */
+/** Textos con palabras que aún no se han enviado a traducir. */
+export const pendingTexts = (texts: string[], known: Labels = {}): string[] =>
+  [...new Set(texts)].filter((text) => /\p{L}{2,}/u.test(text) && !Object.hasOwn(known, text));
+
+/** Traduce al inglés lo que falte en `known`. Lo que no supere la comprobación se anota igual que estaba, para no pedirlo sin fin. */
 export async function translate(generate: Generate, texts: string[], known: Labels): Promise<Labels> {
-  const pending = [...new Set(texts)].filter((text) => /\p{L}{2,}/u.test(text) && !Object.hasOwn(known, text));
+  const pending = pendingTexts(texts, known);
   if (!pending.length) return known;
   const { items } = await generate(translatePrompt(pending), translationSchema);
   const found = items.flatMap(({ id, text }): [string, string][] => {
@@ -77,5 +81,5 @@ export async function translate(generate: Generate, texts: string[], known: Labe
     const value = text.trim();
     return source !== undefined && isFaithful(source, value) ? [[source, value]] : [];
   });
-  return { ...known, ...Object.fromEntries(found) };
+  return { ...known, ...Object.fromEntries(pending.map((text) => [text, text])), ...Object.fromEntries(found) };
 }
