@@ -13,6 +13,7 @@
     "@react-pdf/renderer": "^4.9.2",
     "@supabase/ssr": "latest",
     "@supabase/supabase-js": "latest",
+    "@vercel/schedules": "^0.1.0",
     "mammoth": "^1.13.1",
     "next": "latest",
     "react": "latest",

@@ -12,7 +12,7 @@ Busca ofertas de empleo en varios portales, calcula con **Gemini** cuánto encaj
 | Buscador | Recorre los portales y analiza cada oferta con Gemini | `worker/`, `scrapers/` (GitHub Actions) |
 | Datos | Ofertas, configuración y archivos privados de cada usuario | Supabase (`migrations/`) |
 
-`tenant-scheduler.yml` comprueba cada 15 minutos si toca buscar y lanza `tenant-scrape.yml` con la configuración guardada en la web. `tenant-reanalyze.yml` vuelve a analizar las ofertas guardadas.
+El reloj de Vercel (`web/vercel.json`) lanza cada 15 minutos `tenant-scheduler.yml`, que comprueba si toca buscar y lanza `tenant-scrape.yml` con la configuración guardada en la web. `tenant-reanalyze.yml` vuelve a analizar las ofertas guardadas.
 
 ## Privacidad
 

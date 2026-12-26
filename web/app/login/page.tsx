@@ -1,11 +1,9 @@
-"use client";
+import { redirect } from "next/navigation";
+import { supabaseServer } from "../../lib/supabase-server";
+import GoogleButton from "./google";
 
-import { supabaseBrowser } from "../../lib/supabase-browser";
-
-export default function LoginPage() {
-  async function login() {
-    const supabase = supabaseBrowser();
-    await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: `${window.location.origin}/auth/callback` } });
-  }
-  return <main className="login card"><h1>Job Finder Assistant</h1><p className="muted">Accede a tu dashboard de empleo.</p><button className="button" onClick={login}>Continuar con Google</button></main>;
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  const { data: { user } } = await (await supabaseServer()).auth.getUser();
+  if (user) redirect("/");
+  return <main className="login card"><h1>Job Finder Assistant</h1><p className="muted">Tus ofertas de empleo, analizadas y ordenadas.</p><GoogleButton failed={!!(await searchParams).error} /></main>;
 }
