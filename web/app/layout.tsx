@@ -1,2 +1,11 @@
-import "./globals.css";import "./panel/panel.css";import type {ReactNode} from "react";
-export default function RootLayout({children}:{children:ReactNode}){return <html lang="es"><body>{children}<style>{`.advanced{flex-wrap:wrap}.advanced input{min-width:210px}.advanced .small-input{min-width:115px;width:115px}.modal-backdrop{position:fixed;inset:0;background:#0f172a99;display:grid;place-items:center;padding:20px;z-index:10}.modal{background:#fff;border-radius:16px;max-width:760px;width:100%;max-height:90vh;overflow:auto;padding:30px;position:relative;box-shadow:0 20px 60px #0004}.close{position:absolute;right:18px;top:14px;background:#eef2f7;border-radius:50%;font-size:24px;width:34px;height:34px}.detail-block{border-top:1px solid #e5e7eb;margin-top:22px;padding-top:15px}.detail-block h3{margin:0 0 9px}.detail-block p{white-space:pre-wrap;line-height:1.55;color:#475569}.detail-block pre{white-space:pre-wrap;background:#f8fafc;padding:12px;border-radius:8px;max-height:260px;overflow:auto;font-size:12px}.settings{max-width:760px}@media(max-width:700px){.advanced input{min-width:100%}.advanced .small-input{width:100%;min-width:100%}}`}</style></body></html>}
+import type { ReactNode } from "react";
+import { themeScript } from "../lib/theme-script";
+import "./globals.css";
+import "./panel/panel.css";
+
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return <html lang="es" suppressHydrationWarning>
+    <head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head>
+    <body>{children}</body>
+  </html>;
+}

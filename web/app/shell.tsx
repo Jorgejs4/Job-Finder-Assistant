@@ -1,6 +1,7 @@
 "use client";
 import type { ReactNode } from "react";
 import SignOut from "./sign-out";
+import ThemeToggle from "./theme";
 
 export const tabLabels = {
   active: "Mis ofertas", applications: "Candidaturas", unanalyzed: "Sin analizar", archived: "Archivadas", stats: "Estadísticas", runs: "Búsquedas", settings: "Configuración",
@@ -20,7 +21,7 @@ export default function Shell({ email, active, onTab, children }: { email: strin
           : <a className={name(tab)} href={`/?tab=${tab}`} key={tab}>{tabLabels[tab]}</a>)}
         <a className={name("cv")} href="/mi-cv">Mi CV</a>
       </nav>
-      <div className="userbox"><div className="avatar">{email[0]?.toUpperCase()}</div><div><strong>{email.split("@")[0]}</strong><small>{email}</small></div><SignOut /></div>
+      <div className="userbox"><div className="avatar">{email[0]?.toUpperCase()}</div><div><strong>{email.split("@")[0]}</strong><small>{email}</small></div><ThemeToggle /><SignOut /></div>
     </aside>
     <section className="content">{children}</section>
   </main>;
