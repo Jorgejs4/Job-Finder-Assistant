@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-OFF_PROFILE_REASON = "De otra profesión"
+OFF_PROFILE_REASON = "De otro sector"
 
 _YEARS = r"(\d{1,2})\s*(?:\+|[-–]\s*\d{1,2}|(?:a|to|o)\s+\d{1,2})?\s*\+?\s*(?:a[ñn]os?|years?|yrs?)"
 # Solo cuenta lo que se exige: «empresa con 20 años de experiencia» no dice nada del puesto.

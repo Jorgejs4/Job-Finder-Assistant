@@ -1,4 +1,4 @@
--- Cuándo se vio abierta cada oferta y con qué CV se revisó su profesión.
+-- Cuándo se vio abierta cada oferta y con qué CV se revisó su sector.
 alter table public.jobs add column if not exists last_seen_at timestamptz;
 alter table public.jobs add column if not exists profile_key text;
 

@@ -96,7 +96,7 @@ describe("reglas de archivado", () => {
   });
   it("respeta lo manual, lo no analizado y las candidaturas en marcha", () => {
     const out = { location: "Madrid, España" };
-    expect(planRefilter([rule({ ...out, status: "Aplicado" }), rule({ ...out, score: null }), rule({ archived: true, archive_reason: "Archivado manualmente" }), rule({ archived: true, archive_reason: "manual" }), rule({ archived: true, archive_reason: "De otra profesión" })], ["Sevilla"])).toEqual([]);
+    expect(planRefilter([rule({ ...out, status: "Aplicado" }), rule({ ...out, score: null }), rule({ archived: true, archive_reason: "Archivado manualmente" }), rule({ archived: true, archive_reason: "manual" }), rule({ archived: true, archive_reason: "De otro sector" })], ["Sevilla"])).toEqual([]);
     expect(planRefilter([rule({ id: "x", archived: true, archive_reason: "match < 10% (5%)" }), rule({ id: "y", ...out })], ["Sevilla"]))
       .toEqual([{ id: "x", archived: false, reason: null }, { id: "y", archived: true, reason: "Presencial fuera de tus ubicaciones" }]);
   });

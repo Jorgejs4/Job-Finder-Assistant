@@ -123,7 +123,7 @@ class TenantWorker:
         self.checker = checker
 
     def _judge(self, jobs: list[Job], *, batch: int = 100) -> dict[int, bool]:
-        """{posición: es de otra profesión}. Lo que Gemini no pudo revisar no aparece."""
+        """{posición: es de otro sector}. Lo que Gemini no pudo revisar no aparece."""
         verdicts: dict[int, bool] = {}
         if not self.off_profile or not self.profile_key:
             return verdicts
@@ -138,7 +138,7 @@ class TenantWorker:
         return verdicts
 
     def _drop_off_profile(self, jobs: list[Job]) -> list[Job]:
-        """Quita antes de guardar las ofertas nuevas de otra profesión."""
+        """Quita antes de guardar las ofertas nuevas de otro sector."""
         unique = list({job.canonical_url: job for job in jobs}.values())
         if not self.off_profile or not self.profile_key:
             return unique
@@ -152,7 +152,7 @@ class TenantWorker:
         return [job for job in unique if job.canonical_url not in dropped]
 
     def _refresh_saved(self) -> None:
-        """Comprueba qué sigue abierto y archiva lo guardado que es de otra profesión."""
+        """Comprueba qué sigue abierto y archiva lo guardado que es de otro sector."""
         if not self.checker and not self.off_profile:
             return
         jobs = [job for job in self.repo.list_jobs() if job.id]
@@ -188,7 +188,7 @@ class TenantWorker:
         self.repo.update_jobs(off, {"archived": True, "archive_reason": OFF_PROFILE_REASON, "profile_key": self.profile_key})
         self.repo.update_jobs(back, {"archived": False, "archive_reason": None, "profile_key": self.profile_key})
         self.repo.update_jobs(fine, {"profile_key": self.profile_key})
-        print(f"[Perfil] {len(off)} archivadas por ser de otra profesión y {len(back)} recuperadas")
+        print(f"[Perfil] {len(off)} archivadas por ser de otro sector y {len(back)} recuperadas")
 
     def run(self, config: WorkflowConfig | dict[str, Any] | None = None, *, reanalyze: bool | None = None) -> dict[str, int]:
         settings = WorkflowConfig.from_mapping(config)

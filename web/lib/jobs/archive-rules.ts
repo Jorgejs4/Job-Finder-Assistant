@@ -37,8 +37,8 @@ export function archiveReason(job: RuleInput, cities: string[]): string | null {
   return null;
 }
 
-/** Lo que archivaste a mano o es de otra profesión no lo decide este filtro. */
-const isManual = (reason: string | null) => /manual|otra profesión/i.test(reason || "");
+/** Lo que archivaste a mano o es de otro sector no lo decide este filtro. */
+const isManual = (reason: string | null) => /manual|otro sector/i.test(reason || "");
 
 /** Qué cambiaría. No toca lo que archivaste a mano ni las ofertas en las que ya has avanzado. */
 export function planRefilter(jobs: RuleInput[], cities: string[]): Change[] {
