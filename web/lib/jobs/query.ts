@@ -1,0 +1,63 @@
+import type { Job } from "./types";
+
+export type Sort = "score" | "recent" | "salary";
+export type Filters = { search: string; mode: string; source: string; status: string; minScore: number; minSalary: number; sort: Sort };
+export const NO_FILTERS: Filters = { search: "", mode: "", source: "", status: "", minScore: 0, minSalary: 0, sort: "score" };
+export type View = "active" | "unanalyzed" | "archived";
+
+export const normalize = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+
+export function inView(job: Job, view: View): boolean {
+  if (view === "archived") return job.archived;
+  return !job.archived && (view === "unanalyzed") === (job.score === null);
+}
+
+export function queryJobs(jobs: Job[], view: View, filters: Filters): Job[] {
+  const words = normalize(filters.search).split(/\s+/).filter(Boolean);
+  const found = jobs.filter((job) => {
+    if (!inView(job, view)) return false;
+    if (filters.mode && job.mode !== filters.mode) return false;
+    if (filters.source && job.source !== filters.source) return false;
+    if (filters.status && job.status !== filters.status) return false;
+    if (filters.minScore && (job.score ?? 0) < filters.minScore) return false;
+    if (filters.minSalary && job.salary < filters.minSalary) return false;
+    if (!words.length) return true;
+    const text = normalize([job.title, job.company, job.location, ...job.tech].join(" "));
+    return words.every((word) => text.includes(word));
+  });
+  const recent = (a: Job, b: Job) => b.createdAt.localeCompare(a.createdAt);
+  const by = { recent, score: (a: Job, b: Job) => (b.score ?? -1) - (a.score ?? -1) || recent(a, b), salary: (a: Job, b: Job) => b.salary - a.salary || recent(a, b) };
+  return found.sort(by[filters.sort]);
+}
+
+export function countBy(jobs: Job[], pick: (job: Job) => string): { name: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const job of jobs) { const name = pick(job); if (name) counts.set(name, (counts.get(name) || 0) + 1); }
+  return [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
+export function median(values: number[]): number {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b), middle = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2);
+}
+
+/** Tecnologías más pedidas, marcando las que ya aparecen en tu CV. */
+export function skillDemand(jobs: Job[], owned: string[], limit = 15) {
+  const mine = new Set(owned.map((skill) => normalize(skill.trim())));
+  const names = new Map<string, string>(), counts = new Map<string, number>();
+  for (const job of jobs) for (const key of new Set(job.tech.map((skill) => { const id = normalize(skill.trim()); if (id && !names.has(id)) names.set(id, skill.trim()); return id; }))) {
+    if (key) counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([key, count]) => ({ name: names.get(key)!, count, owned: mine.has(key) }));
+}
+
+/** Una hoja de cálculo ejecutaría como fórmula un texto que empiece por estos signos. */
+const cell = (value: unknown) => { const text = String(value ?? ""); return `"${(/^[=+\-@\t\r]/.test(text) ? `'${text}` : text).replace(/"/g, '""')}"`; };
+export function toCsv(jobs: Job[]): string {
+  const rows = jobs.map((job) => [job.title, job.company, job.location, job.mode, job.source, job.status, job.score, job.salary || "", job.salary && job.salaryEstimated ? "Sí" : "", job.createdAt.slice(0, 10)]);
+  return "\ufeff" + [["Título", "Empresa", "Ubicación", "Modalidad", "Fuente", "Estado", "Encaje", "Salario", "Salario estimado", "Añadida"], ...rows].map((row) => row.map(cell).join(",")).join("\r\n");
+}
+
+export const REMINDER_DAYS = 5;
+export const daysSince = (iso: string | undefined, now = Date.now()) => (iso ? Math.max(0, Math.floor((now - Date.parse(iso)) / 86_400_000)) : null);

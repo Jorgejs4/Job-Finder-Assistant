@@ -20,14 +20,7 @@ class SupabaseConfig:
 
 def _secret(name: str, default: Any = None) -> Any:
     value = os.getenv(name)
-    if value not in (None, ""):
-        return value
-    try:
-        import streamlit as st
-
-        return st.secrets.get(name, default)
-    except Exception:
-        return default
+    return default if value in (None, "") else value
 
 
 def get_supabase_config(*, require_service_role: bool = False) -> SupabaseConfig:
@@ -49,7 +42,7 @@ def get_supabase_config(*, require_service_role: bool = False) -> SupabaseConfig
     if missing:
         raise SupabaseConfigurationError(
             "Supabase no está configurado. Falta(n): " + ", ".join(dict.fromkeys(missing)) + ". "
-            "Configúralas en el entorno o en secrets de Streamlit."
+            "Configúralas en el entorno."
         )
     if not url.startswith(("https://", "http://")):
         raise SupabaseConfigurationError("SUPABASE_URL debe ser una URL HTTP(S) válida.")

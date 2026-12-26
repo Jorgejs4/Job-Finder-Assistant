@@ -1,0 +1,49 @@
+/** Fases de una candidatura, en orden. «Nuevo» significa que aún no has decidido nada. */
+export const STATUSES = ["Nuevo", "Interesado", "Aplicado", "Entrevista", "Oferta", "Rechazado"] as const;
+export type Status = (typeof STATUSES)[number];
+export const isStatus = (value: unknown): value is Status => STATUSES.includes(value as Status);
+
+/** Lo mínimo de cada oferta para filtrar, ordenar y contar sin volver al servidor. */
+export type Job = {
+  id: string; title: string; company: string; location: string; source: string; status: Status; archived: boolean; archiveReason: string;
+  createdAt: string; score: number | null; mode: string; salary: number; salaryEstimated: boolean; tech: string[];
+};
+
+export const SLIM_COLUMNS = [
+  "id,title,company,location,source,status,archived,archive_reason,created_at,salary_min,is_remote",
+  "score:analysis->match_score", "mode:analysis->>work_mode", "salary:analysis->>salary", "estimated:analysis->>estimated_salary",
+  "is_estimate:analysis->salary_is_estimate", "tech:analysis->tech_stack",
+].join(",");
+
+/** «38000», «38.000 €», «38.000 - 45.000 €» o «38k» → 38000. Lo que no parece un sueldo anual se ignora. */
+export function parseSalary(value: unknown): number {
+  const match = /(\d[\d.,\s]*)\s*(k)?/i.exec(String(value ?? ""));
+  if (!match) return 0;
+  const digits = match[1].trim().replace(/[.,]\d{1,2}$/, "").replace(/\D/g, "");
+  const amount = Number(digits) * (match[2] ? 1000 : 1);
+  return amount >= 5000 && amount <= 1_000_000 ? amount : 0;
+}
+
+// «Interesante» y «Descartado» son nombres que usaba la web anterior.
+const RENAMED: Record<string, Status> = { Interesante: "Interesado", Revisado: "Nuevo", Descartado: "Rechazado" };
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function toJob(row: any): Job {
+  const direct = parseSalary(row.salary) || parseSalary(row.salary_min);
+  return {
+    id: row.id, title: row.title || "Sin título", company: row.company || "", location: row.location || "", source: cleanSource(row.source),
+    status: isStatus(row.status) ? row.status : RENAMED[row.status] || "Nuevo",
+    archived: row.archived === true, archiveReason: row.archive_reason || "", createdAt: row.created_at || "",
+    score: typeof row.score === "number" ? row.score : null,
+    mode: row.mode || (row.is_remote ? "Remoto" : ""),
+    salary: direct || parseSalary(row.estimated),
+    salaryEstimated: direct ? row.is_estimate === true : true,
+    tech: Array.isArray(row.tech) ? row.tech.map(String) : [],
+  };
+}
+
+/** «JobSpy/indeed» e «Indeed» son el mismo portal para quien busca. */
+function cleanSource(source: unknown): string {
+  const name = String(source || "Otros").split("/").pop()!.trim();
+  return name.toLowerCase() === "linkedin" ? "LinkedIn" : name.charAt(0).toUpperCase() + name.slice(1);
+}

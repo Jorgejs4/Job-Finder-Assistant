@@ -214,7 +214,7 @@ class EmailNotifier:
             </div>
 
             <div style="background:#f9fafb;padding:16px;border:1px solid #e5e7eb;border-top:none;border-radius:0 0 12px 12px;text-align:center">
-                <a href="https://job-finder-assistant.streamlit.app" style="display:inline-block;background:#3b82f6;color:#fff;padding:8px 20px;border-radius:6px;text-decoration:none;font-weight:600;margin-bottom:8px">Ver Dashboard</a>
+                <a href="https://jobfinderassistant.vercel.app" style="display:inline-block;background:#3b82f6;color:#fff;padding:8px 20px;border-radius:6px;text-decoration:none;font-weight:600;margin-bottom:8px">Ver Dashboard</a>
                 <div style="font-size:12px;color:#9ca3af;margin-top:8px">Generado automáticamente por Job Scraper Assistant</div>
             </div>
         </body>

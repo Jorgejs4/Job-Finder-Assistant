@@ -1,6 +1,6 @@
 # Configuración de variables
 
-La aplicación tiene dos superficies: el dashboard de Streamlit y los workers de GitHub Actions. Usa siempre secretos; no los escribas en `README.md`, `data.json`, commits ni capturas.
+La aplicación tiene dos superficies: la web de Vercel y los workers de GitHub Actions. Usa siempre secretos; no los escribas en `README.md`, `data.json`, commits ni capturas.
 
 ## 1. Crear Supabase
 
@@ -10,39 +10,20 @@ La aplicación tiene dos superficies: el dashboard de Streamlit y los workers de
    - `Project URL` como `SUPABASE_URL`.
    - `Publishable key` o `anon key` como `SUPABASE_ANON_KEY`.
    - `service_role` como `SUPABASE_SERVICE_ROLE_KEY`.
-4. La `service_role` omite RLS. Solo debe existir en Streamlit server-side y GitHub Actions, nunca en código del navegador.
+4. La `service_role` omite RLS. Solo debe existir en el servidor de la web y en GitHub Actions, nunca en código del navegador.
 
-## 2. Configurar Google OAuth para Streamlit
+## 2. Configurar el acceso con Google
 
-1. En [Google Cloud Console](https://console.cloud.google.com/) crea o selecciona un proyecto.
-2. En `APIs & Services > OAuth consent screen`, configura la aplicación.
-3. En `Credentials > Create credentials > OAuth client ID`, selecciona `Web application`.
-4. Añade como callback autorizado:
+1. En [Google Cloud Console](https://console.cloud.google.com/) crea un cliente OAuth de tipo `Web application`.
+2. Añade como URI de redirección autorizado el de Supabase, no el de la web:
 
 ```text
-https://TU_APP.streamlit.app/oauth2callback
+https://TU_PROYECTO.supabase.co/auth/v1/callback
 ```
 
-5. Guarda el client ID y el client secret.
-6. Genera un secreto aleatorio largo para `cookie_secret`.
-7. En Streamlit Cloud, abre `Settings > Secrets` y añade:
-
-```toml
-SUPABASE_URL = "https://TU_PROYECTO.supabase.co"
-SUPABASE_ANON_KEY = "TU_ANON_O_PUBLISHABLE_KEY"
-SUPABASE_SERVICE_ROLE_KEY = "TU_SERVICE_ROLE_KEY"
-GITHUB_TOKEN = "TU_TOKEN_SERVER_SIDE"
-GITHUB_REPO = "Jorgejs4/Job-Finder-Assistant"
-
-[auth]
-redirect_uri = "https://TU_APP.streamlit.app/oauth2callback"
-cookie_secret = "SECRETO_ALEATORIO_LARGO"
-client_id = "TU_GOOGLE_CLIENT_ID"
-client_secret = "TU_GOOGLE_CLIENT_SECRET"
-server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
-```
-
-`SUPABASE_ANON_KEY` es la única clave potencialmente publicable. En esta versión el dashboard usa operaciones server-side para resolver el usuario, por lo que `SUPABASE_SERVICE_ROLE_KEY` y `GITHUB_TOKEN` deben permanecer en Secrets y nunca mostrarse en pantalla.
+3. En Supabase, abre `Authentication > Providers > Google` y pega el client ID y el client secret.
+4. En `Authentication > URL Configuration` añade `https://TU_DOMINIO/auth/callback`.
+5. Configura en Vercel las variables de `web/.env.example`. `GITHUB_TOKEN` necesita permiso de escritura en Actions sobre este repositorio, también si es privado.
 
 ## 3. Configurar GitHub Actions
 
@@ -97,5 +78,5 @@ Si una clave se ha guardado en un archivo, commit, log o captura:
 
 1. Revócala en el proveedor inmediatamente.
 2. Genera una nueva.
-3. Actualiza Streamlit Secrets y GitHub Actions Secrets.
+3. Actualiza las variables de Vercel y los secretos de GitHub Actions.
 4. Elimina el secreto del historial Git si llegó a publicarse.

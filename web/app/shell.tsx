@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import SignOut from "./sign-out";
 
 export const tabLabels = {
-  active: "Mis ofertas", unanalyzed: "Sin analizar", archived: "Archivadas", runs: "Ejecuciones", stats: "Estadísticas", settings: "Configuración",
+  active: "Mis ofertas", applications: "Candidaturas", unanalyzed: "Sin analizar", archived: "Archivadas", stats: "Estadísticas", runs: "Búsquedas", settings: "Configuración",
 } as const;
 export type Tab = keyof typeof tabLabels;
 export const isTab = (value: unknown): value is Tab => typeof value === "string" && Object.hasOwn(tabLabels, value);

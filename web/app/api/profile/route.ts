@@ -1,5 +1,17 @@
-import { NextResponse } from "next/server";
 import { mergePreferences } from "../../../lib/preferences";
-import { supabaseServer } from "../../../lib/supabase-server";
-export async function GET(){const s=await supabaseServer();const {data:{user}}=await s.auth.getUser();if(!user)return NextResponse.json({error:"No autenticado"},{status:401});const {data,error}=await s.from("user_profiles").select("id,email,full_name,avatar_url,cv_path,preferences").eq("id",user.id).single();if(error)return NextResponse.json({error:error.message},{status:404});return NextResponse.json({profile:data});}
-export async function PATCH(req:Request){const s=await supabaseServer();const {data:{user}}=await s.auth.getUser();if(!user)return NextResponse.json({error:"No autenticado"},{status:401});const body=await req.json();const current=await s.from("user_profiles").select("preferences").eq("id",user.id).single();if(current.error)return NextResponse.json({error:current.error.message},{status:400});const preferences=body.preferences===undefined?undefined:mergePreferences(current.data.preferences,body.preferences);const allowed={full_name:body.full_name,preferences};const {data,error}=await s.from("user_profiles").update(allowed).eq("id",user.id).select().single();if(error)return NextResponse.json({error:error.message},{status:400});if(body.schedule){const {error:scheduleError}=await s.from("workflow_schedules").upsert({user_id:user.id,config:preferences?.workflow||{},next_run_at:body.schedule.next_run_at,enabled:body.schedule.enabled!==false},{onConflict:"user_id"});if(scheduleError)return NextResponse.json({error:scheduleError.message},{status:400});}return NextResponse.json({profile:data});}
+import { must, RouteError, userRoute } from "../../../lib/session";
+import { workflowConfigSchema } from "../../../lib/workflow-config";
+
+/** Guarda la configuración y la copia en la búsqueda automática, que lee la suya propia. */
+export const PATCH = (request: Request) => userRoute(async (db, userId) => {
+  const body = await request.json().catch(() => null) as { workflow?: unknown; enabled?: unknown } | null;
+  const parsed = workflowConfigSchema.safeParse(body?.workflow);
+  if (!parsed.success) throw new RouteError(parsed.error.issues[0]?.message || "Revisa la configuración.", 400);
+  const profile = must(await db.from("user_profiles").select("preferences").eq("id", userId).single(), "No se pudo leer tu configuración.") as { preferences: unknown };
+  must(await db.from("user_profiles").update({ preferences: mergePreferences(profile.preferences, { workflow: parsed.data }) }).eq("id", userId).select("id"), "No se pudo guardar la configuración.");
+
+  const row = { config: parsed.data, enabled: body?.enabled !== false };
+  const updated = must(await db.from("workflow_schedules").update(row).eq("user_id", userId).select("next_run_at,enabled").maybeSingle(), "Se guardó tu configuración, pero no la programación. Vuelve a guardar.");
+  const schedule = updated ?? must(await db.from("workflow_schedules").insert({ ...row, user_id: userId, next_run_at: new Date().toISOString() }).select("next_run_at,enabled").single(), "Se guardó tu configuración, pero no la programación. Vuelve a guardar.");
+  return { workflow: parsed.data, schedule };
+});

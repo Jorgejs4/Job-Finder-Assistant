@@ -1,8 +1,0 @@
-[logger]
-level = "error"
-
-[client]
-showErrorDetails = "none"
-
-[global]
-suppressDeprecationWarnings = true

@@ -9,15 +9,9 @@ load_dotenv()
 
 
 def _setting(name: str, default=None):
-    """Read a setting from environment first, then Streamlit secrets."""
+    """Read a setting from the environment."""
     value = os.getenv(name)
-    if value not in (None, ""):
-        return value
-    try:
-        import streamlit as st
-        return st.secrets.get(name, default)
-    except Exception:
-        return default
+    return default if value in (None, "") else value
 
 # Rutas del proyecto
 BASE_DIR = Path(__file__).resolve().parent
