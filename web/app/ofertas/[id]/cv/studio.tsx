@@ -72,14 +72,19 @@ export default function Studio({ email, jobId }: { email: string; jobId: string 
     dispatch({ type: "loaded", data: await api<StudioData>(url, json("POST", { action: "confirm_fact", fact: { value: claim.value, context: claim.excerpt } })) });
   });
   const download = () => run("pdf", async () => {
-    const response = await fetch(`/api/documents/${doc!.id}/pdf`);
+    let id = doc!.id;
+    if (doc!.untranslated) {
+      id = await send({ action: "translate", parentId: id });
+      dispatch({ type: "started", task: "pdf" });
+    }
+    const response = await fetch(`/api/documents/${id}/pdf`);
     if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || "No se pudo crear el PDF.");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(await response.blob());
     link.download = response.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] ?? "documento.pdf";
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
-    dispatch({ type: "loaded", data: data! });
+    dispatch({ type: "finished" });
   });
 
   const notes = (path: string) => claims.filter((c) => c.path === path).map((c) => <div className="claim" key={c.value} role="status">
@@ -95,7 +100,7 @@ export default function Studio({ email, jobId }: { email: string; jobId: string 
       {doc && <div className="actions">
         {doc.dirty && <><button className="button secondary" disabled={!!busy} onClick={() => dispatch({ type: "discarded" })}>Descartar</button>
           <button className="button primary" disabled={!!busy} onClick={() => run("save", async () => { await saveEdit(); })}>{busy === "save" ? "Guardando…" : "Guardar versión"}</button></>}
-        <button className={`button ${doc.dirty ? "secondary" : "primary"}`} disabled={!canDownload(state)} aria-describedby="download-hint" onClick={download}>{busy === "pdf" ? "Creando PDF…" : "Descargar PDF"}</button>
+        <button className={`button ${doc.dirty ? "secondary" : "primary"}`} disabled={!canDownload(state)} aria-describedby="download-hint" onClick={download}>{busy === "pdf" ? (doc.untranslated ? "Traduciendo…" : "Creando PDF…") : doc.untranslated ? "Traducir y descargar PDF" : "Descargar PDF"}</button>
       </div>}
     </header>
     {state.error && <p className="error" role="alert">{state.error}{unsaved && " Tus cambios siguen aquí."}</p>}
@@ -119,7 +124,8 @@ export default function Studio({ email, jobId }: { email: string; jobId: string 
       {doc && !doc.outdated && <>
         <p id="download-hint" className={claims.length ? "warning-box" : "muted"} role="status">{claims.length
           ? `${claims.length === 1 ? "Hay 1 dato" : `Hay ${claims.length} datos`} sin respaldo en tu CV. Quítalos o confirma que son reales para descargar.`
-          : doc.dirty ? "Guarda la versión para poder descargarla." : data.job.tech.length || doc.missing_skills.length
+          : doc.dirty ? "Guarda la versión para poder descargarla."
+          : doc.untranslated ? "Esta versión tiene datos en español. Se traducirán al descargarla." : data.job.tech.length || doc.missing_skills.length
             ? "Todas las cifras y tecnologías comprobadas están en tu CV. Lee el texto antes de enviarlo."
             : "Las cifras están en tu CV. No conocemos las tecnologías que pide la oferta: comprueba las que se mencionen."}</p>
         {doc.missing_skills.length > 0 && <div className="missing"><span>La oferta lo pide y no está en tu CV:</span>{doc.missing_skills.map((m) => <span className="pill" key={m}>{m}</span>)}</div>}

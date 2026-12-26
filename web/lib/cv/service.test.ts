@@ -231,4 +231,30 @@ describe("documentos en inglés", () => {
     const doc = await run({ action: "adjust", kind: "cv", parentId: first.id, instruction: "Más corto" });
     expect((doc.content as CvContent).experience[0].role).toBe("Developer");
   });
+  it("no deja descargar una versión antigua a medio traducir y la completa sin tocar el texto", async () => {
+    const first = await gen({ language: "en" });
+    expect(first.untranslated).toBe(false);
+    const old = { ...structuredClone(repo.bases[0].content), summary: "My own summary" };
+    repo.docs[0].content = old;
+    expect((await getStudio(repo, "j1")).versions[0].untranslated).toBe(true);
+    await expect(loadPrintable(repo, first.id)).rejects.toMatchObject({ status: 409, code: "translation_pending" });
+    const doc = await run({ action: "translate", kind: "cv", parentId: first.id });
+    const cv = doc.content as CvContent;
+    expect(doc).toMatchObject({ version: 2, untranslated: false, language: "en" });
+    expect(cv.summary).toBe("My own summary");
+    expect(cv.experience[0].role).toBe("Developer");
+    expect(cv.experience[1].bullets).toEqual(["User support"]);
+    await expect(loadPrintable(repo, doc.id)).resolves.toBeTruthy();
+  });
+  it("detecta lo que se añade después al CV base", async () => {
+    await gen({ language: "en" });
+    repo.bases[0].content.experience[1].role = "Ayudante";
+    expect((await getStudio(repo, "j1")).versions[0].untranslated).toBe(true);
+  });
+  it("al generar de nuevo vuelve a intentar lo que quedó sin traducir", async () => {
+    delete EN.Becaria;
+    await gen({ language: "en" });
+    EN.Becaria = "Intern";
+    expect(((await gen({ language: "en" })).content as CvContent).experience[1].role).toBe("Intern");
+  });
 });

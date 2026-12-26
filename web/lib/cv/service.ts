@@ -6,7 +6,7 @@ import { StudioError } from "./errors";
 import type { Generate } from "./gemini";
 import { adjustPrompt, cvPrompt, letterPrompt, type OfferInput } from "./prompts";
 import type { BaseRow, DocRow, Fact, StudioJob, StudioRepo } from "./repository";
-import { copiedTexts, fixedTexts, localize, localizeTexts, pruneLabels, translate } from "./translate";
+import { copiedTexts, fixedTexts, localize, localizeTexts, pendingTexts, pruneLabels, translate } from "./translate";
 import {
   aiCvSchema, aiLetterSchema, cvContentSchema, docKindSchema, languageSchema, letterSchema,
   type Claim, type CvContent, type DocKind, type Labels, type Language, type LetterContent, type Origin,
@@ -17,12 +17,13 @@ const id = z.string().min(1);
 const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("generate"), kind: docKindSchema, language: languageSchema, offerText: z.string().trim().max(20000).optional() }),
   z.object({ action: z.literal("adjust"), kind: docKindSchema, parentId: id, instruction: z.string().trim().min(1).max(2000) }),
+  z.object({ action: z.literal("translate"), kind: docKindSchema, parentId: id }),
   z.object({ action: z.literal("edit"), kind: docKindSchema, parentId: id, content: z.unknown() }),
   z.object({ action: z.literal("restore"), kind: docKindSchema, versionId: id }),
 ]);
 const factSchema = z.object({ value: z.string().trim().min(1).max(100), context: z.string().trim().max(1000) });
 
-export type StudioVersion = DocRow & { outdated: boolean };
+export type StudioVersion = DocRow & { outdated: boolean; /** Está en inglés, pero conserva datos sin traducir. */ untranslated: boolean };
 export type StudioData = {
   job: StudioJob;
   base: { content: BaseRow["content"]; facts: Fact[]; hasPhoto: boolean } | null;
@@ -53,9 +54,11 @@ function claimsFor(doc: Pick<DocRow, "kind" | "content" | "missing_skills" | "of
 
 function refresh(doc: DocRow, base: BaseRow, job: StudioJob): StudioVersion {
   const content = rebase(doc, base);
-  if (!content) return { ...doc, claims: [], outdated: true };
+  if (!content) return { ...doc, claims: [], outdated: true, untranslated: false };
   const current = { ...doc, content };
-  return { ...current, claims: claimsFor(current, base, job), outdated: false };
+  const texts = doc.kind === "cv" ? fixedTexts(base.content) : [base.content.contact];
+  const untranslated = doc.language === "en" && pendingTexts(texts, content.labels).length > 0;
+  return { ...current, claims: claimsFor(current, base, job), outdated: false, untranslated };
 }
 
 async function requireJob(repo: StudioRepo, jobId: string) {
@@ -111,7 +114,9 @@ export async function runAction(repo: StudioRepo, generate: Generate, jobId: str
     Object.assign({}, ...allDocs.filter((d) => d.language === language).map((d) => d.content.labels).reverse()), base.content);
   const write = (operation: string, prompt: string, language: Language, current?: CvContent | LetterContent) => withAiQuota(repo, operation, limit, async () => {
     const labelsFor = (texts: string[], known: Labels) => (language === "es" ? Promise.resolve(known) : translate(generate, texts, known));
-    const fixed = labelsFor(fixedTexts(base.content), knownLabels(language));
+    // Al generar desde cero se reintenta lo que se quedó igual; al ajustar, no.
+    const reusable = Object.entries(knownLabels(language)).filter(([source, text]) => current || source !== text);
+    const fixed = labelsFor(fixedTexts(base.content), Object.fromEntries(reusable));
     // Una respuesta que olvide una carencia ya detectada no debe apagar su aviso.
     const known = [...(current ? latest?.missing_skills ?? [] : []), ...(kind === "cover_letter" ? allDocs.find((d) => d.kind === "cv")?.missing_skills ?? [] : [])];
     const missing = (found: string[], labels: Labels) => {
@@ -152,6 +157,18 @@ export async function runAction(repo: StudioRepo, generate: Generate, jobId: str
   const current = rebase(latest, base);
   if (!current) throw outdated();
 
+  if (action.action === "translate") {
+    if (latest.language !== "en") throw badRequest();
+    const content = await withAiQuota(repo, "translate", limit, async () => {
+      const texts = [...fixedTexts(base.content), ...(kind === "cv" ? copiedTexts(current as CvContent, base.content) : [])];
+      const labels = await translate(generate, texts, knownLabels("en"));
+      return kind === "cv"
+        ? lockFixedFacts({ ...localizeTexts(current as CvContent, labels), labels }, base.content)
+        : { paragraphs: (current as LetterContent).paragraphs, labels };
+    });
+    return save(content, "adjust", { ...latest, parent_id: latest.id, instruction: "Traducir lo que faltaba" });
+  }
+
   if (action.action === "edit") {
     const edited = (kind === "cv" ? cvContentSchema : letterSchema).safeParse(action.content);
     if (!edited.success) throw badRequest();
@@ -184,6 +201,7 @@ export async function loadPrintable(repo: StudioRepo, docId: string) {
   const [job, base] = [await requireJob(repo, doc.job_id), await requireBase(repo)];
   const version = refresh(doc, base, job);
   if (version.outdated) throw outdated();
+  if (version.untranslated) throw new StudioError("Quedan datos sin traducir. Recarga la página y vuelve a descargar.", 409, "translation_pending");
   if (version.claims.length) throw new StudioError("Resuelve los avisos antes de descargar.", 409, "claims_pending");
   const photo = doc.kind === "cv" && base.photo_path ? await repo.download(base.photo_path) : null;
   return { kind: doc.kind, language: doc.language, content: version.content, base: localize(base.content, version.content.labels), job, photo };
