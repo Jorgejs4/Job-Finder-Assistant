@@ -5,16 +5,21 @@ import inspect
 import json
 import pkgutil
 
+import httpx
+import pandas as pd
 import pytest
 
 import config
 import scrapers
 from scrapers.base_scraper import BaseScraper
 from scrapers.infojobs_scraper import InfoJobsScraper
+from scrapers.jobspy_scraper import JobSpyScraper, yearly_euros
 from scrapers.jooble_scraper import JoobleScraper
+from scrapers.linkedin_scraper import LinkedInScraper
 from tests.test_offer_filters import Client
+from utils.tenant_repository import TenantRepository
 from utils.workflow_config import WorkflowConfig
-from worker.tenant_worker import TenantWorker
+from worker.tenant_worker import TenantWorker, _identity
 
 PROVINCES = [{"value": "49", "label": "Valencia/València"}, {"value": "43", "label": "Sevilla"}, {"value": "28", "label": "A Coruña"}]
 TELEWORK = [{"value": "3", "label": "Híbrido"}, {"value": "2", "label": "Solo teletrabajo"}]
@@ -125,3 +130,96 @@ def test_every_portal_loads_and_says_its_name():
     portals = [cls for cls in BaseScraper.__subclasses__() if cls.__module__.startswith("scrapers.") and not inspect.isabstract(cls)]
     names = {cls.__name__: cls().portals for cls in portals}
     assert len(names) >= 8 and all(names.values()), names
+
+
+def listing(site, *rows, error=None):
+    """Lo que devuelve JobSpy: una tabla, con los cortes aparte."""
+    columns = ["site", "job_url", "title", "company", "location", "date_posted", "description", "is_remote", "min_amount", "max_amount", "interval", "currency"]
+    frame = pd.DataFrame([{"site": site, "title": "Dev", "company": "Acme", "location": "Sevilla", **row} for row in rows], columns=columns)
+    frame.attrs = {"errors": {site: error} if error else {}, "warnings": {}}
+    return frame
+
+
+def linkedin(*frames):
+    asked, slept, frames = [], [], list(frames)
+    portal = LinkedInScraper(search=lambda **kwargs: asked.append(kwargs) or frames.pop(0), sleep=slept.append)
+    return portal, asked, slept
+
+
+def test_linkedin_waits_and_goes_on_where_it_was(monkeypatch):
+    url = "https://www.linkedin.com/jobs/view/{}".format
+    monkeypatch.setattr(LinkedInScraper, "MAX_WAITS", 1)
+    portal, asked, slept = linkedin(
+        listing("linkedin", {"job_url": url(1)}, {"job_url": url(2)}, error="response status code 429 (blocked: use a proxy)"),
+        listing("linkedin", {"job_url": url(3)}), listing("linkedin", error="response status code 429"),
+    )
+    assert [job["link"] for job in portal.scrape_jobs("x", ["Sevilla"])] == [url(1), url(2), url(3)]
+    assert [call["offset"] for call in asked] == [0, 2] and portal.COOLDOWN in slept and not portal.blocked
+    # Sin esperas, no insiste más en toda la búsqueda.
+    assert portal.scrape_jobs("y", ["Sevilla"]) == [] and portal.scrape_jobs("z", ["Sevilla"]) == []
+    assert len(asked) == 3 and portal.blocked == {"LinkedIn": "ha cortado por demasiadas consultas"}
+
+
+def test_linkedin_waits_to_read_a_text_even_if_the_search_was_cut():
+    portal, _, slept = linkedin()
+    portal._stopped, portal._waits["search"] = True, 0
+    replies = [httpx.Response(429), httpx.Response(200, text='<div class="show-more-less-html__markup">Hola</div>'), httpx.Response(404)]
+    portal.client = httpx.Client(transport=httpx.MockTransport(lambda _: replies.pop(0)))
+    assert portal.read_text("https://www.linkedin.com/jobs/view/1") == "Hola" and slept == [portal.COOLDOWN]
+    assert portal.read_text("https://www.linkedin.com/jobs/view/2") == "" and len(slept) == 1
+
+
+def test_jobspy_gives_yearly_euros_and_says_who_blocked(monkeypatch):
+    asked = {}
+    rows = [
+        {"job_url": "https://x.test/1", "min_amount": 17100.0, "max_amount": 35652.0, "interval": "yearly", "currency": "EUR"},
+        {"job_url": "https://x.test/2", "max_amount": 2000.0, "interval": "monthly", "currency": "EUR"},
+        {"job_url": "https://x.test/3", "min_amount": 90000.0, "max_amount": 95000.0, "interval": "yearly", "currency": "USD"},
+        {"job_url": "https://x.test/4"},
+    ]
+    monkeypatch.setattr("jobspy.scrape_jobs", lambda **kwargs: asked.update(kwargs) or listing("indeed", *rows, error="response status code 403"))
+    portal = JobSpyScraper(sites=["indeed"])
+    jobs = portal.scrape_jobs("x", ["Sevilla"])
+    assert [(job["salary_min"], job["salary_max"]) for job in jobs] == [(17100, 35652), (24000, 24000), (None, None), (None, None)]
+    assert asked["hours_old"] == 720
+    assert portal.blocked == {"JobSpy/indeed": "no ha dejado consultar: error 403"}
+
+
+@pytest.mark.parametrize("pay, yearly", [
+    ((10, 12, "hourly"), (20800, 24960)), ((18000, 22000, "monthly"), (18000, 22000)), ((9000, 11000, "monthly"), (108000, 132000)),
+    ((160000, 200000, "yearly"), (160000, 200000)), ((1500, "", "monthly"), (18000, 18000)), ((1500, 1800, ""), (None, None)),
+])
+def test_pay_per_year(pay, yearly):
+    assert yearly_euros(*pay, "EUR") == yearly
+
+
+def test_a_portal_cut_halfway_is_reported_too():
+    client = Client()
+    cut = Fake("LinkedIn", [{"title": "Dev", "link": "https://x.test/1", "source": "LinkedIn"}])
+    cut.blocked = {"LinkedIn": "ha cortado por demasiadas consultas"}
+    TenantWorker(client, "u", scrapers=[cut]).run({"locations": ["Sevilla"]})
+    assert client.db["job_runs"][0]["errors"] == ["LinkedIn: búsqueda incompleta (ha cortado por demasiadas consultas)"]
+
+
+def test_linkedin_offers_are_not_repeated_and_only_new_ones_are_read():
+    client, read = Client(), []
+    text = "Descripción completa. " * 20
+    old = "https://es.linkedin.com/jobs/view/dev-at-acme-111"
+    TenantRepository(client, "u").upsert_job({"canonical_url": old, "title": "Dev", "source": "LinkedIn", "description": text})
+    offers = [{"title": "Dev", "link": f"https://www.linkedin.com/jobs/view/{n}", "source": "LinkedIn", "description": "", "salary_min": 20000} for n in (111, 222, 333)]
+    offers.append({"title": "Sin texto", "link": "https://x.test/1", "source": "InfoJobs", "description": ""})
+    worker = TenantWorker(client, "u", scrapers=[Fake("LinkedIn", offers)], read_text=lambda url: read.append(url) or ("" if "333" in url else text), sleep=lambda _: None)
+    worker.run({"locations": ["Sevilla"]})
+    saved = {job.canonical_url: job for job in TenantRepository(client, "u").list_jobs()}
+    assert set(saved) == {old, "https://www.linkedin.com/jobs/view/222", "https://x.test/1"}
+    assert saved[old].description == saved["https://www.linkedin.com/jobs/view/222"].description == text
+    assert read == [f"https://www.linkedin.com/jobs/view/{n}" for n in (222, 333)]
+    assert client.db["jobs"][0]["salary_min"] == 20000
+
+
+@pytest.mark.parametrize("url, same", [
+    ("https://es.linkedin.com/jobs/view/c%2B%2B-dev-2-at-acme-3-4451", "linkedin:4451"), ("https://www.linkedin.com/jobs/view/4451", "linkedin:4451"),
+    ("https://linkedin.com/jobs/view/4451/?trk=x", "linkedin:4451"), ("https://es.indeed.com/viewjob?jk=1", "https://es.indeed.com/viewjob?jk=1"),
+])
+def test_one_offer_one_identity(url, same):
+    assert _identity(url) == same

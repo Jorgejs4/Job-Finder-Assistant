@@ -6,13 +6,13 @@ export const isStatus = (value: unknown): value is Status => STATUSES.includes(v
 /** Lo mínimo de cada oferta para filtrar, ordenar y contar sin volver al servidor. */
 export type Job = {
   id: string; title: string; company: string; location: string; source: string; status: Status; archived: boolean; archiveReason: string;
-  createdAt: string; score: number | null; mode: string; salary: number; salaryEstimated: boolean; tech: string[];
+  createdAt: string; score: number | null; mode: string; salary: number; /** Tope si la oferta da un rango; si no, 0. */ salaryMax: number; salaryEstimated: boolean; tech: string[];
   /** Años que pide la oferta; null si no lo dice. */
   experience: number | null; closed: boolean; lastSeen: string;
 };
 
 export const SLIM_COLUMNS = [
-  "id,title,company,location,source,status,archived,archive_reason,created_at,salary_min,is_remote,sync_status,last_seen_at",
+  "id,title,company,location,source,status,archived,archive_reason,created_at,salary_min,salary_max,is_remote,sync_status,last_seen_at",
   "score:analysis->match_score", "mode:analysis->>work_mode", "salary:analysis->>salary", "estimated:analysis->>estimated_salary",
   "is_estimate:analysis->salary_is_estimate", "tech:analysis->tech_stack", "years:analysis->required_experience", "stated_years:raw_data->required_years",
 ].join(",");
@@ -31,7 +31,8 @@ const RENAMED: Record<string, Status> = { Interesante: "Interesado", Revisado: "
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function toJob(row: any): Job {
-  const direct = parseSalary(row.salary) || parseSalary(row.salary_min);
+  // El sueldo que publica el portal manda sobre el que leyó la IA.
+  const stated = parseSalary(row.salary_min), direct = stated || parseSalary(row.salary), top = parseSalary(row.salary_max);
   return {
     id: row.id, title: row.title || "Sin título", company: row.company || "", location: row.location || "", source: cleanSource(row.source),
     status: isStatus(row.status) ? row.status : RENAMED[row.status] || "Nuevo",
@@ -39,7 +40,8 @@ export function toJob(row: any): Job {
     score: typeof row.score === "number" ? row.score : null,
     mode: row.mode || (row.is_remote ? "Remoto" : ""),
     salary: direct || parseSalary(row.estimated),
-    salaryEstimated: direct ? row.is_estimate === true : true,
+    salaryMax: stated && top > stated ? top : 0,
+    salaryEstimated: stated ? false : direct ? row.is_estimate === true : true,
     tech: Array.isArray(row.tech) ? row.tech.map(String) : [],
     experience: [row.years, row.stated_years].find((value) => typeof value === "number" && value >= 0) ?? null,
     closed: isClosed(row.sync_status), lastSeen: row.last_seen_at || "",

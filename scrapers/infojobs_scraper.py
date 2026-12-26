@@ -51,6 +51,7 @@ class InfoJobsScraper(BaseScraper):
         except Exception as exc:
             self.problem = f"error de conexión: {type(exc).__name__}"
         self._blocked = True
+        self.blocked["InfoJobs"] = self.problem
         print(f"[InfoJobs] {self.problem}")
         return {}
 

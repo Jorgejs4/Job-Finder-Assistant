@@ -2,8 +2,23 @@
 
 from typing import Any, Dict, List
 
-from scrapers.base_scraper import BaseScraper
+from scrapers.base_scraper import BaseScraper, block_reason
 import config
+
+
+PER_YEAR = {"hourly": 2080, "daily": 260, "weekly": 52, "monthly": 12, "yearly": 1}
+
+
+def yearly_euros(low: Any, high: Any, interval: Any, currency: Any) -> tuple[int | None, int | None]:
+    """Sueldo mínimo y máximo al año. En otra moneda o sin periodo no se puede comparar."""
+    amounts = [value for value in (low, high) if isinstance(value, (int, float)) and value > 0]
+    factor = PER_YEAR.get(interval)
+    if not amounts or not factor or currency not in ("EUR", "", None):
+        return None, None
+    # Hay anuncios que dicen «al mes» con la cifra de todo el año: 18.000 € al mes serían 216.000 al año.
+    if min(amounts) >= 10_000 and max(amounts) * factor > 150_000:
+        factor = 1
+    return round(min(amounts) * factor), round(max(amounts) * factor)
 
 
 class JobSpyScraper(BaseScraper):
@@ -64,8 +79,10 @@ class JobSpyScraper(BaseScraper):
                 print(f"[JobSpy] Error en {location_value}: {exc}")
                 self.problem = str(exc)[:200]
                 continue
+            for site, error in frame.attrs.get("errors", {}).items():
+                self.blocked[f"JobSpy/{site}"] = block_reason(error)
 
-            for _, row in frame.fillna("").iterrows():
+            for _, row in frame.astype(object).fillna("").iterrows():
                 link = str(row.get("job_url", "")).strip()
                 title = str(row.get("title", "")).strip()
                 if not link or not title:
@@ -74,6 +91,7 @@ class JobSpyScraper(BaseScraper):
                 if hasattr(date_posted, "strftime"):
                     date_posted = date_posted.strftime("%Y-%m-%d")
                 date_posted = str(date_posted).strip() or "Reciente"
+                low, high = yearly_euros(*(row.get(name) for name in ("min_amount", "max_amount", "interval", "currency")))
                 source = str(row.get("site", "JobSpy")).strip() or "JobSpy"
                 jobs.append({
                     "title": title,
@@ -84,7 +102,9 @@ class JobSpyScraper(BaseScraper):
                     "date_posted": date_posted,
                     "source": f"JobSpy/{source}",
                     "is_remote": bool(row.get("is_remote", False)),
-                    "salary_raw": str(row.get("min_amount", "")).strip(),
+                    "salary_raw": f"{low} - {high}" if low else "",
+                    "salary_min": low,
+                    "salary_max": high,
                 })
 
         # Job boards can return the same posting across several providers.

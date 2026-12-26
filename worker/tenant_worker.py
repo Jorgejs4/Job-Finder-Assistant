@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+import time
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import PurePosixPath
@@ -15,6 +17,18 @@ from utils.tenant_repository import Job, JobRun, TenantRepository
 from utils.workflow_config import WorkflowConfig
 from worker.availability import check_jobs, is_available, is_closed
 from worker.private_logs import run_private, workflow_inputs
+
+
+MIN_TEXT = 200  # Con menos letras no es el texto de una oferta.
+MAX_TEXTS = 100  # Textos de LinkedIn que se leen por búsqueda; el resto entra en la siguiente.
+TEXT_PAUSE = 5.0
+MAX_BLOCKS = 3
+
+
+def _identity(url: str) -> str:
+    """LinkedIn da la misma oferta con varios enlaces: lo que no cambia es su número."""
+    match = re.match(r"https?://(?:[\w-]+\.)?linkedin\.com/jobs/view/(?:.*-)?(\d+)/?(?:\?|$)", url)
+    return f"linkedin:{match.group(1)}" if match else url
 
 
 def _hash(value: Any) -> str:
@@ -112,6 +126,8 @@ class TenantWorker:
         off_profile: Callable[[list[str]], set[int]] | None = None,
         profile_key: str | None = None,
         checker: Callable[[Iterable[Job]], dict[str, str]] | None = None,
+        read_text: Callable[[str], str] | None = None,
+        sleep: Callable[[float], None] = time.sleep,
     ):
         self.repo = TenantRepository(client, user_id)
         self.scrapers = list(scrapers)
@@ -121,6 +137,8 @@ class TenantWorker:
         self.off_profile = off_profile
         self.profile_key = profile_key
         self.checker = checker
+        self.read_text = read_text
+        self.sleep = sleep
 
     def _judge(self, jobs: list[Job], *, batch: int = 100) -> dict[int, bool]:
         """{posición: es de otro sector}. Lo que Gemini no pudo revisar no aparece."""
@@ -150,6 +168,37 @@ class TenantWorker:
             if not off:
                 fresh[index].profile_key = self.profile_key
         return [job for job in unique if job.canonical_url not in dropped]
+
+    def _match_saved(self, jobs: list[Job]) -> dict[str, Job]:
+        """Da a cada oferta ya guardada el enlace con el que se guardó, para no repetirla."""
+        saved = {job.canonical_url: job for job in self.repo.list_jobs()}
+        links = {_identity(url): url for url in saved}
+        for job in jobs:
+            job.canonical_url = links.get(_identity(job.canonical_url), job.canonical_url)
+        return saved
+
+    def _add_texts(self, jobs: list[Job], saved: dict[str, Job]) -> list[Job]:
+        """Pone el texto a las ofertas que llegan sin él. Las nuevas que sigan sin texto esperan a otra búsqueda."""
+        ready: list[Job] = []
+        read = failed = 0
+        for job in jobs:
+            if job.description or not self.read_text or not _identity(job.canonical_url).startswith("linkedin:"):
+                ready.append(job)
+                continue
+            old = saved.get(job.canonical_url)
+            text = (old.description or "") if old else ""
+            if len(text) < MIN_TEXT and not (old and old.archived) and read < MAX_TEXTS and failed < MAX_BLOCKS:
+                if read:
+                    self.sleep(TEXT_PAUSE)
+                read += 1
+                fresh = self.read_text(job.canonical_url)
+                failed = 0 if fresh else failed + 1
+                text = fresh or text
+            if text or old:
+                job.description = text or None
+                ready.append(job)
+        print(f"[Textos] {read} leídos y {len(jobs) - len(ready)} ofertas aplazadas")
+        return ready
 
     def _refresh_saved(self) -> None:
         """Comprueba qué sigue abierto y archiva lo guardado que es de otro sector."""
@@ -203,6 +252,7 @@ class TenantWorker:
         if not do_reanalyze:
             portals: dict[str, str] = {}  # Portal sin ofertas todavía -> motivo.
             productive: set[str] = set()
+            blocked: dict[str, str] = {}  # Portal que dejó de responder a mitad -> motivo.
             for scraper in self.scrapers:
                 failure = ""
                 try:
@@ -216,15 +266,19 @@ class TenantWorker:
                 except Exception as exc:
                     print(f"[Scraper] Error aislado: {exc}")
                     failure = str(exc)[:200]
+                blocked.update(getattr(scraper, "blocked", {}))
                 for portal in getattr(scraper, "portals", []):
                     portals[portal] = failure or getattr(scraper, "problem", "") or portals.get(portal, "")
-            errors += [
-                f"{portal}: 0 ofertas" + (f" ({reason})" if reason else "")
-                for portal, reason in portals.items() if portal not in productive
-            ]
+            for portal, problem in portals.items():
+                reason = blocked.get(portal) or problem
+                if portal not in productive:
+                    errors.append(f"{portal}: 0 ofertas" + (f" ({reason})" if reason else ""))
+                elif portal in blocked:
+                    errors.append(f"{portal}: búsqueda incompleta ({reason})")
             jobs = [self._normalize(item) for item in collected if item.get("link") or item.get("canonical_url")]
+            stored = self._match_saved(jobs)
             observed_urls = {job.canonical_url for job in jobs}
-            saved = self.repo.sync_jobs(run.id, self._drop_off_profile(jobs))
+            saved = self.repo.sync_jobs(run.id, self._add_texts(self._drop_off_profile(jobs), stored))
             self.repo.mark_missing(observed_urls, completed_sources)
             self._refresh_saved()
             if self.checker or self.off_profile:
@@ -399,6 +453,10 @@ def main() -> dict[str, int]:
         def problem(self):
             return self.scraper.problem
 
+        @property
+        def blocked(self):
+            return self.scraper.blocked
+
         def scrape_jobs(self, _query, locations):
             return self.scraper.scrape_jobs(self.role, locations)
 
@@ -412,6 +470,7 @@ def main() -> dict[str, int]:
         off_profile=lambda titles: gemini.off_profile_titles(profession, titles),
         profile_key=_hash(text),
         checker=check_jobs,
+        read_text=next(scraper.read_text for scraper in scrapers if isinstance(scraper, LinkedInScraper)),
     )
     return worker.run(settings)
 

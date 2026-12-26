@@ -5,7 +5,7 @@ import { checkOffer, classify, isCheckable } from "./availability";
 import { ANY_RANGE, countBy, daysSince, inView, median, NO_FILTERS, queryJobs, skillDemand, toCheck, toCsv } from "./query";
 import { parseSalary, toJob, type Job } from "./types";
 
-const job = (extra: Partial<Job>): Job => ({ id: "1", title: "Backend", company: "Acme", location: "Sevilla", source: "Indeed", status: "Nuevo", archived: false, archiveReason: "", createdAt: "2026-12-01", score: 50, mode: "Remoto", salary: 30000, salaryEstimated: false, tech: [], experience: null, closed: false, lastSeen: new Date().toISOString(), ...extra });
+const job = (extra: Partial<Job>): Job => ({ id: "1", title: "Backend", company: "Acme", location: "Sevilla", source: "Indeed", status: "Nuevo", archived: false, archiveReason: "", createdAt: "2026-12-01", score: 50, mode: "Remoto", salary: 30000, salaryMax: 0, salaryEstimated: false, tech: [], experience: null, closed: false, lastSeen: new Date().toISOString(), ...extra });
 const rule = (extra: Partial<RuleInput>): RuleInput => ({ id: "1", title: "Backend", location: "Sevilla, España", description: "", status: "Nuevo", archived: false, archive_reason: null, score: 50, mode: "Presencial", ...extra });
 
 describe("ofertas", () => {
@@ -16,6 +16,8 @@ describe("ofertas", () => {
   it("normaliza filas de la base de datos", () => {
     const result = toJob({ id: "a", title: "T", source: "JobSpy/linkedin", status: "Interesante", score: 0, estimated: "32000", is_estimate: true, is_remote: true });
     expect(result).toMatchObject({ source: "LinkedIn", status: "Interesado", score: 0, salary: 32000, salaryEstimated: true, mode: "Remoto", tech: [] });
+    expect(toJob({ id: "c", salary_min: 17100, salary_max: 35652, salary: "25000", estimated: "28000", is_estimate: true })).toMatchObject({ salary: 17100, salaryMax: 35652, salaryEstimated: false });
+    expect(toJob({ id: "d", salary_min: 21000, salary_max: 21000 })).toMatchObject({ salary: 21000, salaryMax: 0 });
     expect(toJob({ id: "b", score: null }).score).toBeNull();
   });
   it("separa las vistas: un encaje de 0 está analizado", () => {

@@ -1,89 +1,91 @@
-import re
-from typing import List, Dict, Any
+import time
+from typing import Any, Callable, Dict, List
+
+import httpx
 from bs4 import BeautifulSoup
-from scrapers.base_scraper import BaseScraper
+
 import config
+from scrapers.base_scraper import BaseScraper, block_reason
 
 
 class LinkedInScraper(BaseScraper):
-    portals = ["LinkedIn"]
+    """Busca en LinkedIn con JobSpy, que lee todas las páginas de resultados.
 
-    def _description(self, url: str, fallback: str) -> str:
-        html = self.get_html(url)
-        if not html: return fallback
-        soup = BeautifulSoup(html, "html.parser")
-        node = soup.select_one(".show-more-less-html__markup, .description__text, .decorated-job-posting__details")
-        if not node: return fallback
-        return node.get_text("\n", strip=True)[:12000]
+    LinkedIn corta a quien pregunta deprisa: se piden pocas ofertas de cada puesto, para que haya
+    de todos, y tras un corte se espera y se sigue donde iba. Gastadas las esperas, se deja hasta
+    la siguiente búsqueda. La lista no trae el texto de cada oferta: `read_text` lo lee aparte,
+    para pedir solo el de las que interesan.
+    """
+
+    portals = ["LinkedIn"]
+    PAUSE = 15  # Segundos entre búsquedas; entre páginas ya espera JobSpy.
+    COOLDOWN = 90  # Segundos de espera tras un corte.
+    MAX_WAITS = 4  # Esperas al buscar y, aparte, al leer textos.
+    MAX_JOBS = 20  # Por puesto y lugar.
+    DISTANCE = 25  # Millas, lo mismo que usa la web de LinkedIn.
+
+    def __init__(self, *, search: Callable[..., Any] | None = None, sleep: Callable[[float], None] = time.sleep):
+        super().__init__()
+        self._search, self._sleep = search, sleep
+        self._started = self._stopped = False
+        self._waits = {"search": self.MAX_WAITS, "text": self.MAX_WAITS}
+
+    def _wait(self, task: str) -> bool:
+        """Espera a que LinkedIn vuelva a responder. Falso si ya no quedan esperas."""
+        if not self._waits[task]:
+            return False
+        self._waits[task] -= 1
+        self._sleep(self.COOLDOWN)
+        return True
+
+    def _page(self, **kwargs: Any) -> Any:
+        if self._search is None:
+            from jobspy import scrape_jobs
+            self._search = scrape_jobs
+        if self._started:
+            self._sleep(self.PAUSE)
+        self._started = True
+        return self._search(site_name=["linkedin"], distance=self.DISTANCE, hours_old=config.JOBSPY_HOURS_OLD, verbose=0, **kwargs)
 
     def scrape_jobs(self, search_query: str, locations: List[str]) -> List[Dict[str, Any]]:
-        """
-        Scrapea ofertas de LinkedIn usando su API pública guest.
-        NO fetchea la descripción individual (lento y propenso a 429).
-        """
-        print(f"[LinkedIn] Buscando ofertas para '{search_query}'...")
-        jobs = []
-
-        search_locations = locations if locations else ["Spain"]
-
-        for loc in search_locations:
-            api_loc = config.get_location_for("linkedin", loc)
-            print(f"[LinkedIn] Buscando en: {api_loc}")
-
-            url = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
-            params = {
-                "keywords": search_query,
-                "location": api_loc,
-                "start": 0
-            }
-
-            html = self.get_html(url, params=params)
-            if not html:
-                continue
-
-            soup = BeautifulSoup(html, "html.parser")
-            cards = soup.find_all("li")
-
-            print(f"[LinkedIn] {len(cards)} tarjetas brutas en {api_loc}")
-
-            count = 0
-            for card in cards:
-                if count >= 5:
-                    break
-
-                try:
-                    link_tag = card.find("a", class_=re.compile("base-card__full-link|job-search-card"))
-                    if not link_tag or not link_tag.get("href"):
-                        continue
-                    link = link_tag["href"].split("?")[0]
-
-                    title_tag = card.find("h3", class_=re.compile("base-search-card__title|job-search-card__title"))
-                    title = title_tag.text.strip() if title_tag else "No especificado"
-
-                    company_tag = card.find("h4", class_=re.compile("base-search-card__subtitle|job-search-card__subtitle"))
-                    company = company_tag.text.strip() if company_tag else "No especificada"
-
-                    loc_tag = card.find("span", class_=re.compile("job-search-card__location"))
-                    location = loc_tag.text.strip() if loc_tag else api_loc
-
-                    date_tag = card.find("time", class_=re.compile("job-search-card__listdate"))
-                    date_posted = date_tag.get("datetime") if date_tag else "Reciente"
-
-                    description = self._description(link, f"{title} en {company}")
-                    jobs.append({
-                        "title": title,
-                        "company": company,
-                        "location": location,
-                        "link": link,
-                        "description": description,
-                        "date_posted": date_posted,
-                        "source": "LinkedIn"
+        jobs: Dict[str, Dict[str, Any]] = {}
+        for place in locations or ["España"]:
+            remote = place.strip().lower() in {"remoto", "remote"}
+            # JobSpy no sabe filtrar LinkedIn por teletrabajo: se pide en el texto y dentro de España.
+            query = f"{search_query} remoto" if remote else search_query
+            location = "España" if remote else config.get_location_for("linkedin", place)
+            read = 0
+            while not self._stopped and read < self.MAX_JOBS:
+                frame = self._page(search_term=query, location=location, results_wanted=self.MAX_JOBS - read, offset=read)
+                read += len(frame)
+                for row in frame.astype(object).where(frame.notna(), None).to_dict("records"):
+                    jobs.setdefault(row["job_url"], {
+                        "title": row["title"],
+                        "company": row["company"] or "No especificada",
+                        "location": row["location"] or location,
+                        "link": row["job_url"],
+                        "description": "",
+                        "date_posted": str(row["date_posted"] or "Reciente"),
+                        "source": "LinkedIn",
                     })
-                    count += 1
+                error = frame.attrs.get("errors", {}).get("linkedin")
+                if not error:
+                    break
+                if not self._wait("search"):
+                    self._stopped = True
+                    self.blocked["LinkedIn"] = block_reason(error)
+        print(f"[LinkedIn] {len(jobs)} ofertas")
+        return list(jobs.values())
 
-                except Exception as e:
-                    print(f"[LinkedIn] Error tarjeta: {e}")
-                    continue
-
-        print(f"[LinkedIn] Total: {len(jobs)} ofertas")
-        return jobs
+    def read_text(self, url: str) -> str:
+        """El texto de una oferta, o vacío si LinkedIn no lo da."""
+        try:
+            response = self.client.get(url)
+            while response.status_code == 429 and self._wait("text"):
+                response = self.client.get(url)
+            html = response.raise_for_status().text
+        except httpx.HTTPError as exc:
+            print(f"[LinkedIn] Oferta sin texto: {type(exc).__name__}")
+            return ""
+        node = BeautifulSoup(html, "html.parser").select_one(".show-more-less-html__markup, .description__text")
+        return node.get_text("\n", strip=True)[:12000] if node else ""

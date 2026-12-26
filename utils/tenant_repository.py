@@ -218,6 +218,7 @@ class TenantRepository:
             "archived", "archive_reason", "content_hash", "analysis_hash",
             "analysis", "raw_data", "missing_streak", "sync_status",
             "invalidated_at", "invalid_reason", "last_seen_at", "profile_key",
+            "salary_min", "salary_max",
         }
         raw_data = dict(payload.get("raw_data") or {})
         for key in list(payload):

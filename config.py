@@ -88,7 +88,7 @@ REMOTIVE_CATEGORY = os.getenv("REMOTIVE_CATEGORY", "software-dev")
 GETONBRD_CATEGORY = os.getenv("GETONBRD_CATEGORY", "programming")
 USE_JOBSPY = os.getenv("USE_JOBSPY", "true").lower() in ("true", "1", "yes")
 JOBSPY_SITES = os.getenv("JOBSPY_SITES", "indeed")
-JOBSPY_HOURS_OLD = int(os.getenv("JOBSPY_HOURS_OLD", "168"))
+JOBSPY_HOURS_OLD = int(os.getenv("JOBSPY_HOURS_OLD", "720"))
 JOBSPY_COUNTRY_INDEED = os.getenv("JOBSPY_COUNTRY_INDEED", "Spain")
 
 # === HOSTING ===
