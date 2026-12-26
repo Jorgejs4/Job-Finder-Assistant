@@ -9,6 +9,7 @@ class JobfluentScraper(BaseScraper):
     """
     Scraper de Jobfluent.com — portal tech-oriented.
     """
+    portals = ["Jobfluent"]
     MAX_RESULTS = config.MAX_JOBS_PER_SCRAPER
 
     def _fetch(self, url: str, params: dict = None) -> str:

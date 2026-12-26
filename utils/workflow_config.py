@@ -23,7 +23,8 @@ class WorkflowConfig(BaseModel):
     min_salary: int | None = Field(default=20000, ge=0, le=2_000_000)
     max_jobs_per_scraper: int = Field(default=250, ge=1, le=2_000)
     use_jobspy: bool = True
-    jobspy_sites: list[str] = Field(default_factory=lambda: ["indeed", "glassdoor", "google"], max_length=10)
+    # Glassdoor repite las ofertas de Indeed y Google ya no las incluye en su página.
+    jobspy_sites: list[str] = Field(default_factory=lambda: ["indeed"], max_length=10)
     headless: bool = False
     max_gemini_jobs: int = Field(default=0, ge=0, le=2_000)
     workers: int = Field(default=3, ge=1, le=20)

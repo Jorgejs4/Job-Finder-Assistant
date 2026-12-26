@@ -82,13 +82,12 @@ MAX_SALARY_SLIDER = int(os.getenv("MAX_SALARY_SLIDER", "150000"))
 # === SCRAPERS: CONFIGURACIÓN CENTRALIZADA ===
 REQUEST_TIMEOUT = int(os.getenv("REQUEST_TIMEOUT", "20"))
 IMPERSONATE_BROWSER = os.getenv("IMPERSONATE_BROWSER", "chrome131")
-IMPERSONATE_FALLBACKS = [s.strip() for s in os.getenv("IMPERSONATE_FALLBACKS", "chrome131,chrome120,safari17_0").split(",")]
 MAX_DESCRIPTION_LENGTH = int(os.getenv("MAX_DESCRIPTION_LENGTH", "500"))
 INDEED_MAX_AGE_DAYS = int(os.getenv("INDEED_MAX_AGE_DAYS", "7"))
 REMOTIVE_CATEGORY = os.getenv("REMOTIVE_CATEGORY", "software-dev")
 GETONBRD_CATEGORY = os.getenv("GETONBRD_CATEGORY", "programming")
 USE_JOBSPY = os.getenv("USE_JOBSPY", "true").lower() in ("true", "1", "yes")
-JOBSPY_SITES = os.getenv("JOBSPY_SITES", "indeed,glassdoor,google,zip_recruiter")
+JOBSPY_SITES = os.getenv("JOBSPY_SITES", "indeed")
 JOBSPY_HOURS_OLD = int(os.getenv("JOBSPY_HOURS_OLD", "168"))
 JOBSPY_COUNTRY_INDEED = os.getenv("JOBSPY_COUNTRY_INDEED", "Spain")
 
@@ -373,7 +372,6 @@ LOCATION_MAP = {
     "sevilla": {
         "linkedin": "Sevilla, Andalucía, España",
         "indeed": "Sevilla, España",
-        "infojobs": "sevilla",
         "jsearch": "Sevilla Spain",
         "tecnoempleo": "sevilla",
         "jobfluent": "Sevilla",
@@ -384,7 +382,6 @@ LOCATION_MAP = {
     "madrid": {
         "linkedin": "Madrid, España",
         "indeed": "Madrid, España",
-        "infojobs": "madrid",
         "jsearch": "Madrid Spain",
         "tecnoempleo": "madrid",
         "jobfluent": "Madrid",
@@ -395,7 +392,6 @@ LOCATION_MAP = {
     "barcelona": {
         "linkedin": "Barcelona, Cataluña, España",
         "indeed": "Barcelona, España",
-        "infojobs": "barcelona",
         "jsearch": "Barcelona Spain",
         "tecnoempleo": "barcelona",
         "jobfluent": "Barcelona",
@@ -406,7 +402,6 @@ LOCATION_MAP = {
     "valencia": {
         "linkedin": "Valencia, España",
         "indeed": "Valencia, España",
-        "infojobs": "valencia",
         "jsearch": "Valencia Spain",
         "tecnoempleo": "valencia",
         "jobfluent": "Valencia",
@@ -417,7 +412,6 @@ LOCATION_MAP = {
     "remoto": {
         "linkedin": "Remote",
         "indeed": "Remoto",
-        "infojobs": "remoto",
         "jsearch": "Remote",
         "tecnoempleo": "remoto",
         "jobfluent": "Remote",
@@ -428,7 +422,6 @@ LOCATION_MAP = {
     "remote": {
         "linkedin": "Remote",
         "indeed": "Remote",
-        "infojobs": "remoto",
         "jsearch": "Remote",
         "tecnoempleo": "remoto",
         "jobfluent": "Remote",

@@ -192,9 +192,10 @@ def main():
         ("LinkedIn", LinkedInScraper),
         ("Remotive", RemotiveScraper),
         ("TecnoEmpleo", TecnoJobsScraper),
-        ("Jooble", JoobleScraper),
         ("GetOnBoard", GetOnBoardScraper),
     ]
+    if JoobleScraper.available():
+        SCRAPERS_SIMPLE.append(("Jooble", JoobleScraper))
     if config.USE_JOBSPY:
         SCRAPERS_SIMPLE.append(("JobSpy", JobSpyScraper))
     SCRAPERS_HEADLESS = [

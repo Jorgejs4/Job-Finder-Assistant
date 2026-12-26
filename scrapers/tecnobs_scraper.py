@@ -10,6 +10,8 @@ class TecnoJobsScraper(BaseScraper):
     Scraper de Tecnoempleo.com — portal IT/tech líder en España.
     Usa curl_cffi para evadir protecciones anti-bot.
     """
+    portals = ["TecnoEmpleo"]
+
     MAX_RESULTS = config.MAX_JOBS_PER_SCRAPER
     TECNOEMPLEO_PROVINCES = {
         "sevilla": "274", "madrid": "263", "barcelona": "240",

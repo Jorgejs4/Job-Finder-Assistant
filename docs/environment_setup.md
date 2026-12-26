@@ -35,6 +35,7 @@ En `Settings > Secrets and variables > Actions > New repository secret`, crea:
 | `SUPABASE_SERVICE_ROLE_KEY` | Worker y scheduler server-side |
 | `GEMINI_API_KEY` | Análisis Gemini |
 | `GEMINI_API_KEYS` | Rotación opcional de claves Gemini, separadas por comas y sin comillas |
+| `JOOBLE_API_KEY` | Opcional. Activa Jooble; la clave es gratuita en https://jooble.org/api/about |
 
 El scheduler usa el `GITHUB_TOKEN` automático del workflow y necesita `actions: write`, ya incluido en `tenant-scheduler.yml`.
 

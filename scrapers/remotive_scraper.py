@@ -10,6 +10,8 @@ class RemotiveScraper(BaseScraper):
     Scraper de Remotive.io usando su API JSON pública.
     Ofertas de empleo remoto en tech.
     """
+    portals = ["Remotive"]
+
     def scrape_jobs(self, search_query: str, locations: List[str]) -> List[Dict[str, Any]]:
         print(f"[Remotive] Buscando ofertas para '{search_query}'...")
         jobs = []

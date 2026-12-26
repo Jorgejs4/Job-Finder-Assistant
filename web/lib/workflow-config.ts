@@ -13,7 +13,7 @@ export const workflowConfigSchema = z.object({
   min_salary: z.number().int().min(0).max(2_000_000).nullable().default(20000),
   max_jobs_per_scraper: z.number().int().min(1).max(2000).default(250),
   use_jobspy: z.boolean().default(true),
-  jobspy_sites: words.refine((list) => list.length <= 10, "Máximo 10 portales").default(["indeed", "glassdoor", "google"]),
+  jobspy_sites: words.refine((list) => list.length <= 10, "Máximo 10 portales").default(["indeed"]),
   headless: z.boolean().default(false),
   max_gemini_jobs: z.number().int().min(0).max(2000).default(0),
   workers: z.number().int().min(1).max(20).default(3),

@@ -1,51 +1,67 @@
 import json
 import re
-from typing import List, Dict, Any
-from scrapers.base_scraper import BaseScraper
+import time
+import unicodedata
+from typing import Any, Dict, List
+
 import config
+from scrapers.base_scraper import BaseScraper
+
+
+def _plain(text: str) -> str:
+    """Minúsculas y sin tildes, para comparar nombres de sitios."""
+    decomposed = unicodedata.normalize("NFD", text.lower().strip())
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
 
 
 class InfoJobsScraper(BaseScraper):
-    def _fetch_via_curl_cffi(self, url: str) -> str:
-        """Fetch usando curl_cffi para evadir protecciones anti-bot (Distil Networks)."""
-        try:
-            from curl_cffi import requests as cffi_requests
-            resp = cffi_requests.get(url, impersonate=config.IMPERSONATE_BROWSER, timeout=config.REQUEST_TIMEOUT)
-            if resp.status_code == 200:
-                return resp.text
-            print(f"[InfoJobs] curl_cffi devolvió status {resp.status_code}")
-        except ImportError:
-            print("[InfoJobs] curl_cffi no disponible, usando httpx (puede ser bloqueado)")
-        except Exception as e:
-            print(f"[InfoJobs] Error con curl_cffi: {e}")
-        return ""
+    """Lee el buscador público de InfoJobs, que incluye las ofertas en un JSON dentro de la página.
 
-    def _parse_initial_props(self, html: str) -> List[Dict]:
-        """Extrae ofertas del JSON embebido en window.__INITIAL_PROPS__."""
-        match = re.search(
-            r'window\.__INITIAL_PROPS__\s*=\s*JSON\.parse\("(.+?)"\)', html
-        )
-        if not match:
-            return []
-        try:
-            raw = match.group(1).encode().decode("unicode_escape")
-            data = json.loads(raw)
-            offers = data.get("offers", [])
-            if not offers:
-                offers = data.get("searchResults", {}).get("offers", [])
-            return offers
-        except Exception as e:
-            print(f"[InfoJobs] Error parseando __INITIAL_PROPS__: {e}")
-            return []
+    Va despacio porque InfoJobs pide una verificación a quien consulta muy seguido. Si la pide,
+    no se intenta superar: se deja InfoJobs hasta la siguiente búsqueda.
+    """
 
-    def _parse_offers_html(self, html: str) -> List[Dict]:
-        """Fallback: parsea tarjetas de oferta del HTML directamente."""
-        from bs4 import BeautifulSoup
-        soup = BeautifulSoup(html, "html.parser")
-        cards = soup.select("[data-testid='o-card'], .ij-Card, .oj-Link")
-        if not cards:
-            cards = soup.find_all("a", href=re.compile(r"/ofertas-trabajo/"))
-        return cards
+    portals = ["InfoJobs"]
+    URL = "https://www.infojobs.net/jobsearch/search-results/list.xhtml"
+    PAUSE = 20  # Segundos entre peticiones.
+    MAX_PAGES = 2
+
+    def __init__(self):
+        super().__init__()
+        self._filters: Dict[str, Dict[str, str]] = {}  # Lugar -> filtro de InfoJobs, según se van viendo.
+        self._blocked = False
+
+    def _get(self, params: Dict[str, Any]) -> str:
+        time.sleep(self.PAUSE)
+        return str(self.client.get(self.URL, params=params).raise_for_status().text)
+
+    def _search(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        """Una página de resultados, o vacío si InfoJobs no la da."""
+        if self._blocked:
+            return {}
+        try:
+            html = self._get(params)
+            match = re.search(r'window\.__INITIAL_PROPS__\s*=\s*JSON\.parse\(("(?:[^"\\]|\\.)*")\)', html)
+            if match:
+                data = json.loads(json.loads(match.group(1)))
+                self._learn_filters(data.get("aggregation") or {})
+                return data
+            captcha = "captcha" in html.lower()
+            self.problem = "pide una verificación" if captcha else "la página ha cambiado de formato"
+        except Exception as exc:
+            self.problem = f"error de conexión: {type(exc).__name__}"
+        self._blocked = True
+        print(f"[InfoJobs] {self.problem}")
+        return {}
+
+    def _learn_filters(self, aggregation: Dict[str, Any]) -> None:
+        """Cada página trae los números de provincia y de teletrabajo: así no hay que tenerlos escritos."""
+        for item in aggregation.get("province") or []:
+            for name in item["label"].split("/"):
+                self._filters[_plain(name)] = {"provinceIds": item["value"]}
+        for item in aggregation.get("teleworking") or []:
+            if "teletrabajo" in _plain(item["label"]):
+                self._filters["remoto"] = {"teleworkingIds": item["value"]}
 
     def _extract_experience_hint(self, description: str, title: str) -> int:
         """Extrae años de experiencia del texto de la oferta usando regex."""
@@ -102,156 +118,48 @@ class InfoJobsScraper(BaseScraper):
 
     def _format_offer(self, offer: dict, search_location: str) -> dict:
         """Convierte una oferta cruda de InfoJobs al formato estándar."""
-        title = offer.get("title", "Puesto no especificado")
-        company = offer.get("companyName", "No especificada")
-        if not company or company.strip() == "":
-            company = "No especificada"
-
-        city = offer.get("city", "")
-        province = offer.get("province", "")
-        location_parts = [p for p in [city, province, "España"] if p]
-        location = ", ".join(location_parts) if city else config.get_location_for("infojobs", search_location)
-
-        link = offer.get("link", "")
-        if not link:
-            offer_id = offer.get("id", offer.get("code", ""))
-            link = f"https://www.infojobs.net/ofertas-trabajo/{offer_id}" if offer_id else ""
-
-        description = offer.get("description", offer.get("requirementMin", ""))
-
-        salary_desc = offer.get("salaryDescription", "")
-        salary_min = offer.get("salaryMin")
-        salary_max = offer.get("salaryMax")
-
-        published = offer.get("published", offer.get("publishedAt", ""))
-
-        experience_hint = self._extract_experience_hint(description, title)
-
+        title = offer.get("title") or "Puesto no especificado"
+        description = offer.get("description") or ""
+        city = offer.get("city") or ""
+        # El enlace trae datos de la búsqueda (página, orden) que cambiarían la identidad de la oferta.
+        link = str(offer.get("link") or "").split("?", 1)[0]
+        salary = offer.get("salary") or {}
+        yearly = (salary.get("range") or {}) if salary.get("period") == "YEAR" else {}
+        low, high = yearly.get("min"), yearly.get("max")
         return {
             "title": title,
-            "company": company,
-            "location": location,
-            "link": link,
+            "company": (offer.get("companyName") or "").strip() or "No especificada",
+            "location": f"{city}, España" if city else search_location,
+            "link": f"https:{link}" if link.startswith("//") else link,
             "description": description,
-            "date_posted": published[:10] if published and len(published) >= 10 else "Reciente",
+            "date_posted": (offer.get("publishedAt") or "")[:10] or "Reciente",
             "source": "InfoJobs",
-            "salary_raw": salary_desc,
-            "salary_min": salary_min,
-            "salary_max": salary_max,
-            "experience_hint": experience_hint,
+            "salary_raw": " - ".join(str(value) for value in (low, high) if value),
+            "salary_min": low,
+            "salary_max": high,
+            "is_remote": "teletrabajo" in _plain(str(offer.get("teleworking") or "")),
+            "experience_hint": self._extract_experience_hint(description, title),
         }
-
-    def _is_remote(self, offer: dict) -> bool:
-        teleworking = offer.get("teleworking", "")
-        if isinstance(teleworking, dict):
-            teleworking = teleworking.get("value", "")
-        title = offer.get("title", "").lower()
-        desc = offer.get("description", "").lower()
-        remote_kw = ["remoto", "remote", "teletrabajo", "distancia", "teleworking"]
-        return any(kw in str(teleworking).lower() for kw in remote_kw) or \
-               any(kw in title for kw in remote_kw) or \
-               any(kw in desc for kw in remote_kw)
 
     def scrape_jobs(self, search_query: str, locations: List[str]) -> List[Dict[str, Any]]:
-        """
-        Obtiene ofertas de InfoJobs usando SPA hydration (window.__INITIAL_PROPS__)
-        con curl_cffi para evadir protecciones anti-bot.
-        """
-        print(f"[InfoJobs] Buscando ofertas para '{search_query}'...")
-        jobs = []
-
-        search_locations = locations if locations else ["España"]
-
-        for loc in search_locations:
-            infojobs_slug = config.get_location_for("infojobs", loc)
-            is_remote_search = loc.lower() in ("remoto", "remote")
-
-            print(f"[InfoJobs] Buscando en ubicación: {infojobs_slug}")
-
-            encoded_query = search_query.replace(" ", "+")
-            if is_remote_search:
-                url = f"https://www.infojobs.net/ofertas-trabajo/teletrabajo?keyword={encoded_query}"
-            else:
-                # Usar URL por ciudad (funciona) en vez de query params (devuelve vacío)
-                province_slug = self._get_province_name(infojobs_slug)
-                city_slug = infojobs_slug
-                url = f"https://www.infojobs.net/ofertas-trabajo/{province_slug}/{city_slug}?keyword={encoded_query}"
-
-            html = self._fetch_via_curl_cffi(url)
-            if not html:
-                html = self.get_html(url)
-
-            if not html:
-                print(f"[InfoJobs] No se pudo obtener HTML para {infojobs_slug}")
+        jobs: Dict[str, Dict[str, Any]] = {}
+        for location in locations or ["España"]:
+            place = _plain(config.LOCATION_ALIASES.get(location.lower().strip(), location))
+            place_filter: Dict[str, str] | None = {}
+            if place not in ("espana", "spain"):
+                if place not in self._filters:
+                    self._search({"keyword": search_query})
+                place_filter = self._filters.get(place)
+            if place_filter is None:
+                print(f"[InfoJobs] Sin ofertas de '{search_query}' en {location}")
                 continue
-
-            offers = self._parse_initial_props(html)
-
-            if not offers:
-                print(f"[InfoJobs] No se encontraron ofertas en __INITIAL_PROPS__ para {infojobs_slug}")
-                continue
-
-            print(f"[InfoJobs] {len(offers)} ofertas encontradas para {infojobs_slug}")
-
-            for offer in offers:
-                if is_remote_search and not self._is_remote(offer):
-                    continue
-
-                job = self._format_offer(offer, loc)
-                if job["link"]:
-                    jobs.append(job)
-
-        print(f"[InfoJobs] Encontradas {len(jobs)} ofertas que coinciden con las preferencias.")
-        return jobs
-
-    def _get_province_name(self, slug: str) -> str:
-        """Devuelve el slug de provincia para la URL de InfoJobs."""
-        province_names = {
-            "sevilla": "sevilla",
-            "madrid": "madrid",
-            "barcelona": "barcelona",
-            "valencia": "valencia",
-            "vizcaya": "vizcaya",
-            "alicante": "alicante",
-            "malaga": "malaga",
-            "zaragoza": "zaragoza",
-            "murcia": "murcia",
-            "cadiz": "cadiz",
-            "granada": "granada",
-            "cordoba": "cordoba",
-            "pontevedra": "pontevedra",
-            "a coruna": "a-coruna",
-            "asturias": "asturias",
-            "cantabria": "cantabria",
-            "navarra": "navarra",
-            "almeria": "almeria",
-            "jaen": "jaen",
-            "huelva": "huelva",
-            "ciudad real": "ciudad-real",
-            "toledo": "toledo",
-            "badajoz": "badajoz",
-            "salamanca": "salamanca",
-            "leon": "leon",
-            "burgos": "burgos",
-            "valladolid": "valladolid",
-            "santa cruz de tenerife": "santa-cruz-de-tenerife",
-            "las palmas": "las-palmas",
-            "bizkaia": "vizcaya",
-            "gipuzkoa": "guipuzcoa",
-            "alava": "alava",
-            "huesca": "huesca",
-            "teruel": "teruel",
-            "castellon": "castellon",
-            "cuenca": "cuenca",
-            "guadalajara": "guadalajara",
-            "segovia": "segovia",
-            "avila": "avila",
-            "soria": "soria",
-            "palencia": "palencia",
-            "zamora": "zamora",
-            "lugo": "lugo",
-            "ourense": "ourense",
-            "lerida": "lerida",
-            "girona": "girona",
-        }
-        return province_names.get(slug.lower(), slug.lower())
+            for number in range(1, self.MAX_PAGES + 1):
+                data = self._search({"keyword": search_query, **place_filter, "page": number})
+                for offer in data.get("offers") or []:
+                    job = self._format_offer(offer, location)
+                    if job["link"]:
+                        jobs.setdefault(job["link"], job)
+                if number >= (data.get("navigation") or {}).get("totalPages", 0):
+                    break
+        print(f"[InfoJobs] {len(jobs)} ofertas para '{search_query}'")
+        return list(jobs.values())

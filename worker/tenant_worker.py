@@ -199,8 +199,12 @@ class TenantWorker:
         run = self.repo.create_run(JobRun(run_key=_hash({"config": settings.model_dump(), "reanalyze": do_reanalyze})))
         collected: list[dict[str, Any]] = []
         completed_sources: set[str] = set()
+        errors: list[str] = []
         if not do_reanalyze:
+            portals: dict[str, str] = {}  # Portal sin ofertas todavía -> motivo.
+            productive: set[str] = set()
             for scraper in self.scrapers:
+                failure = ""
                 try:
                     results = scraper.scrape_jobs("", settings.locations) or []
                     collected.extend(results[: settings.max_jobs_per_scraper])
@@ -208,8 +212,16 @@ class TenantWorker:
                         source = str(item.get("source", "")).split("/", 1)[0]
                         if source:
                             completed_sources.add(source)
+                        productive.add(str(item.get("source", "")))
                 except Exception as exc:
                     print(f"[Scraper] Error aislado: {exc}")
+                    failure = str(exc)[:200]
+                for portal in getattr(scraper, "portals", []):
+                    portals[portal] = failure or getattr(scraper, "problem", "") or portals.get(portal, "")
+            errors += [
+                f"{portal}: 0 ofertas" + (f" ({reason})" if reason else "")
+                for portal, reason in portals.items() if portal not in productive
+            ]
             jobs = [self._normalize(item) for item in collected if item.get("link") or item.get("canonical_url")]
             observed_urls = {job.canonical_url for job in jobs}
             saved = self.repo.sync_jobs(run.id, self._drop_off_profile(jobs))
@@ -226,7 +238,6 @@ class TenantWorker:
 
         analyzed = 0
         cached = 0
-        errors: list[str] = []
         limit = settings.reanalysis_limit if do_reanalyze else settings.max_gemini_jobs
         try:
             for job in saved:
@@ -366,8 +377,10 @@ def main() -> dict[str, int]:
 
     scraper_classes = [
         InfoJobsScraper, LinkedInScraper, RemotiveScraper,
-        TecnoJobsScraper, JoobleScraper, GetOnBoardScraper,
+        TecnoJobsScraper, GetOnBoardScraper,
     ]
+    if JoobleScraper.available():
+        scraper_classes.append(JoobleScraper)
     if settings.use_jobspy:
         scraper_classes.append(lambda: JobSpyScraper(
             sites=settings.jobspy_sites,
@@ -380,6 +393,11 @@ def main() -> dict[str, int]:
     class RoleScraper:
         def __init__(self, scraper, role):
             self.scraper, self.role = scraper, role
+            self.portals = scraper.portals
+
+        @property
+        def problem(self):
+            return self.scraper.problem
 
         def scrape_jobs(self, _query, locations):
             return self.scraper.scrape_jobs(self.role, locations)

@@ -6,6 +6,8 @@ import config
 
 
 class LinkedInScraper(BaseScraper):
+    portals = ["LinkedIn"]
+
     def _description(self, url: str, fallback: str) -> str:
         html = self.get_html(url)
         if not html: return fallback

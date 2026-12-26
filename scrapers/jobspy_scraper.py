@@ -11,7 +11,8 @@ class JobSpyScraper(BaseScraper):
 
     def __init__(self, *, sites: List[str] | None = None, max_jobs: int | None = None):
         super().__init__()
-        self.sites = sites
+        self.sites = sites or [s.strip() for s in config.JOBSPY_SITES.split(",") if s.strip()]
+        self.portals = [f"JobSpy/{site}" for site in self.sites]
         self.max_jobs = max_jobs
 
     def scrape_jobs(self, search_query: str, locations: List[str]) -> List[Dict[str, Any]]:
@@ -22,7 +23,7 @@ class JobSpyScraper(BaseScraper):
                 "JobSpy no está instalado. Ejecuta: pip install python-jobspy"
             ) from exc
 
-        sites = self.sites or [s.strip() for s in config.JOBSPY_SITES.split(",") if s.strip()]
+        sites = self.sites
         search_locations = locations or ["Spain"]
         jobs: List[Dict[str, Any]] = []
 
@@ -61,6 +62,7 @@ class JobSpyScraper(BaseScraper):
                 frame = scrape_jobs(**kwargs)
             except Exception as exc:
                 print(f"[JobSpy] Error en {location_value}: {exc}")
+                self.problem = str(exc)[:200]
                 continue
 
             for _, row in frame.fillna("").iterrows():

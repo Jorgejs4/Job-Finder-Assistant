@@ -11,6 +11,8 @@ class GetOnBoardScraper(BaseScraper):
     Scraper de GetOnBoard (getonbrd.com) — LATAM tech jobs vía HTML.
     Busca trabajos remotos de programación.
     """
+    portals = ["GetOnBoard"]
+
     BASE_URL = "https://www.getonbrd.com/jobs/programming"
     MAX_RESULTS = config.MAX_JOBS_PER_SCRAPER
 
