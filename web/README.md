@@ -48,3 +48,7 @@ Para ponerlo en marcha, en este orden:
 3. Publica la web.
 
 Comprobaciones: `npm test`, `npx tsc --noEmit` y `npm run build`.
+
+## Vistas previas en Vercel
+
+Con el repositorio privado y el plan Hobby, Vercel solo publica commits firmados por la cuenta dueña del proyecto (`Jorgejs4`). Si una vista previa sale como `Blocked`, revisa la firma de este repositorio con `git config user.name` y `git config user.email`: el correo debe pertenecer a esa cuenta de GitHub.
