@@ -3,6 +3,7 @@ import { confirmFact, getStudio, loadPrintable, runAction } from "./service";
 import { InvalidAiResponse } from "./errors";
 import { MemoryRepo } from "./memory-repo";
 import { sampleBase } from "./fixtures";
+import { translationSchema } from "./translate";
 import type { CvContent } from "./types";
 
 const OFFER = "Buscamos backend con Python y Kubernetes para un equipo de 40 personas. ".repeat(5);
@@ -159,5 +160,75 @@ describe("fallos de la revisión", () => {
     generate.mockResolvedValue({ ...ai, summary: "Domino Kubernetes", missing_skills: [] });
     const doc = await run({ action: "adjust", kind: "cv", parentId: first.id, instruction: "Añade Kubernetes" });
     expect(doc.claims.map((c) => c.value)).toEqual(["Kubernetes"]);
+  });
+});
+
+describe("documentos en inglés", () => {
+  const EN: Record<string, string> = {
+    Desarrolladora: "Developer", Becaria: "Intern", Datos: "Data", Tienda: "Online shop", "Tienda web con React": "Online shop built with React",
+    "Soporte a usuarios": "User support", "Trabajo en equipo": "Teamwork", "2022 - Actualidad": "2022 - Present",
+    "lucia@example.com | Sevilla, España": "lucia@example.com | Seville, Spain", "Inteligencia Artificial": "Artificial Intelligence",
+  };
+  const translations = () => generate.mock.calls.filter((c) => c[1] === translationSchema).length;
+  const answer = (doc: object) => generate.mockImplementation(async (prompt: string, schema: unknown) => {
+    if (schema !== translationSchema) return structuredClone(doc);
+    const texts: { id: string; text: string }[] = JSON.parse(prompt.match(/<textos>\n(.*)\n<\/textos>/)![1]);
+    return { items: texts.map(({ id, text }) => ({ id, text: EN[text] ?? text })) };
+  });
+  beforeEach(() => {
+    const base = repo.bases[0].content;
+    base.contact = "lucia@example.com | Sevilla, España";
+    base.experience[0].period = "2022 - Actualidad";
+    base.skills.push({ category: "Otras", items: ["Trabajo en equipo", "Inteligencia Artificial"] });
+    answer({ ...ai, summary: "Backend developer" });
+  });
+
+  it("traduce puestos, fechas, categorías, habilidades, contacto y lo que Gemini omitió", async () => {
+    const doc = (await gen({ language: "en" })).content as CvContent;
+    expect(doc.experience.map((e) => [e.role, e.company, e.period])).toEqual([["Developer", "Acme", "2022 - Present"], ["Intern", "Beta", "2021"]]);
+    expect(doc.experience[1].bullets).toEqual(["User support"]);
+    expect(doc.projects[0]).toMatchObject({ name: "Online shop", description: "Online shop built with React" });
+    expect(doc.skills.map((s) => s.category)).toContain("Data");
+    expect(doc.skills.flatMap((s) => s.items)).toContain("Teamwork");
+    expect(doc.contact).toBe("lucia@example.com | Seville, Spain");
+    expect(doc.education[0].institution).toBe("IES Sur");
+  });
+  it("conserva la traducción al recargar, editar, ajustar y descargar, sin repetirla", async () => {
+    const first = await gen({ language: "en" });
+    const calls = translations();
+    const content = structuredClone(first.content) as CvContent;
+    content.skills = content.skills.map((s) => ({ ...s, items: s.items.filter((i) => i !== "Teamwork") }));
+    content.labels = { Desarrolladora: "CEO" };
+    const edited = await run({ action: "edit", kind: "cv", parentId: first.id, content });
+    const adjusted = await run({ action: "adjust", kind: "cv", parentId: edited.id, instruction: "Más corto" });
+    for (const doc of [edited, adjusted, (await getStudio(repo, "j1")).versions[0], await loadPrintable(repo, adjusted.id)]) {
+      const cv = doc.content as CvContent;
+      expect(cv.experience[0].role).toBe("Developer");
+      expect(cv.skills.at(-1)!.items).toEqual(["Artificial Intelligence"]);
+    }
+    expect(translations()).toBe(calls);
+  });
+  it("no toma por carencia una habilidad traducida", async () => {
+    repo.jobs[0].tech = ["Artificial Intelligence"];
+    answer({ ...ai, summary: "Artificial Intelligence student", skills: ["Artificial Intelligence"], missing_skills: [] });
+    const doc = await gen({ language: "en" });
+    expect(doc.missing_skills).toEqual([]);
+    expect(doc.claims).toEqual([]);
+  });
+  it("traduce el contacto de la carta", async () => {
+    answer({ paragraphs: ["Hello."], missing_skills: [] });
+    const letter = await run({ action: "generate", kind: "cover_letter", language: "en" });
+    expect((await loadPrintable(repo, letter.id)).base.contact).toBe("lucia@example.com | Seville, Spain");
+  });
+  it("en español no traduce nada", async () => {
+    const doc = await gen();
+    expect(translations()).toBe(0);
+    expect((doc.content as CvContent).experience[0].role).toBe("Desarrolladora");
+  });
+  it("completa la traducción al ajustar una versión antigua", async () => {
+    const first = await gen({ language: "en" });
+    repo.docs[0].content = { ...structuredClone(repo.bases[0].content) };
+    const doc = await run({ action: "adjust", kind: "cv", parentId: first.id, instruction: "Más corto" });
+    expect((doc.content as CvContent).experience[0].role).toBe("Developer");
   });
 });

@@ -6,9 +6,10 @@ import { StudioError } from "./errors";
 import type { Generate } from "./gemini";
 import { adjustPrompt, cvPrompt, letterPrompt, type OfferInput } from "./prompts";
 import type { BaseRow, DocRow, Fact, StudioJob, StudioRepo } from "./repository";
+import { copiedTexts, fixedTexts, localize, localizeTexts, pruneLabels, translate } from "./translate";
 import {
   aiCvSchema, aiLetterSchema, cvContentSchema, docKindSchema, languageSchema, letterSchema,
-  type Claim, type CvContent, type DocKind, type LetterContent, type Origin,
+  type Claim, type CvContent, type DocKind, type Labels, type Language, type LetterContent, type Origin,
 } from "./types";
 
 export const MIN_OFFER_TEXT = 200;
@@ -35,7 +36,10 @@ const values = (base: BaseRow) => base.confirmed_facts.map((f) => f.value);
 
 /** Lleva una versión al CV base vigente. Es `null` si usa apartados que ya no existen. */
 function rebase(doc: Pick<DocRow, "kind" | "content">, base: BaseRow): CvContent | LetterContent | null {
-  if (doc.kind === "cover_letter") return doc.content;
+  if (doc.kind === "cover_letter") {
+    const labels = pruneLabels(doc.content.labels, base.content);
+    return { paragraphs: (doc.content as LetterContent).paragraphs, ...(Object.keys(labels).length ? { labels } : {}) };
+  }
   const kept = dropMissing(doc.content as CvContent, base.content);
   return kept && lockFixedFacts(kept, base.content);
 }
@@ -102,17 +106,26 @@ export async function runAction(repo: StudioRepo, generate: Generate, jobId: str
     });
     return refresh(row, base, job);
   };
-  const write = (operation: string, prompt: string, current?: CvContent | LetterContent) => withAiQuota(repo, operation, limit, async () => {
+  // Las versiones en inglés de esta oferta comparten traducciones: no cambian de una a otra ni se piden dos veces.
+  const knownLabels = (language: Language): Labels => language === "es" ? {} : pruneLabels(
+    Object.assign({}, ...allDocs.filter((d) => d.language === language).map((d) => d.content.labels).reverse()), base.content);
+  const write = (operation: string, prompt: string, language: Language, current?: CvContent | LetterContent) => withAiQuota(repo, operation, limit, async () => {
+    const labelsFor = (texts: string[], known: Labels) => (language === "es" ? Promise.resolve(known) : translate(generate, texts, known));
+    const fixed = labelsFor(fixedTexts(base.content), knownLabels(language));
     // Una respuesta que olvide una carencia ya detectada no debe apagar su aviso.
     const known = [...(current ? latest?.missing_skills ?? [] : []), ...(kind === "cover_letter" ? allDocs.find((d) => d.kind === "cv")?.missing_skills ?? [] : [])];
-    const missing = (found: string[]) => [...new Set([...found.map((s) => s.trim()), ...known])]
-      .filter((skill) => skill && mentions(baseText(base.content), skill) < 0);
+    const missing = (found: string[], labels: Labels) => {
+      const source = [baseText(base.content), ...Object.values(labels)].join("\n");
+      return [...new Set([...found.map((s) => s.trim()), ...known])].filter((skill) => skill && mentions(source, skill) < 0);
+    };
     if (kind === "cv") {
-      const { content, missingSkills } = assembleCv(await generate(prompt, aiCvSchema), base.content, current as CvContent | undefined);
-      return { content, missingSkills: missing(missingSkills) };
+      const [answer, names] = await Promise.all([generate(prompt, aiCvSchema), fixed]);
+      const { content, missingSkills } = assembleCv(answer, base.content, current as CvContent | undefined, names);
+      const labels = await labelsFor(copiedTexts(content, base.content), names);
+      return { content: lockFixedFacts({ ...localizeTexts(content, labels), labels }, base.content), missingSkills: missing(missingSkills, labels) };
     }
-    const { paragraphs, missing_skills } = await generate(prompt, aiLetterSchema);
-    return { content: { paragraphs }, missingSkills: missing(missing_skills) };
+    const [{ paragraphs, missing_skills }, labels] = await Promise.all([generate(prompt, aiLetterSchema), fixed]);
+    return { content: { paragraphs, ...(Object.keys(labels).length ? { labels } : {}) }, missingSkills: missing(missing_skills, labels) };
   });
   const offerInput = (offer: string, language: OfferInput["language"]): OfferInput => ({
     base: base.content, language, offer, title: job.title, company: job.company,
@@ -123,7 +136,7 @@ export async function runAction(repo: StudioRepo, generate: Generate, jobId: str
     const offer = offerTextFor(job, allDocs, action.offerText);
     if (offer.length < MIN_OFFER_TEXT) throw new StudioError("La oferta tiene muy poco texto. Pega aquí su descripción completa.", 422, "offer_text_required");
     const input = offerInput(offer, action.language);
-    const { content, missingSkills } = await write(kind, kind === "cv" ? cvPrompt(input) : letterPrompt(input));
+    const { content, missingSkills } = await write(kind, kind === "cv" ? cvPrompt(input) : letterPrompt(input), action.language);
     return save(content, "gemini", { language: action.language, offer_text: offer, missing_skills: missingSkills, parent_id: null });
   }
 
@@ -142,14 +155,14 @@ export async function runAction(repo: StudioRepo, generate: Generate, jobId: str
   if (action.action === "edit") {
     const edited = (kind === "cv" ? cvContentSchema : letterSchema).safeParse(action.content);
     if (!edited.success) throw badRequest();
-    const content = rebase({ kind, content: edited.data }, base);
+    const content = rebase({ kind, content: { ...edited.data, labels: latest.content.labels } }, base);
     if (!content) throw outdated();
     return save(content, "edit", { ...latest, parent_id: latest.id, instruction: undefined });
   }
 
   const { content, missingSkills } = await write("adjust", adjustPrompt({
     ...offerInput(latest.offer_text, latest.language), kind: kind as DocKind, current, instruction: action.instruction,
-  }), current);
+  }), latest.language, current);
   return save(content, "adjust", {
     ...latest, parent_id: latest.id, instruction: action.instruction,
     missing_skills: missingSkills,
@@ -173,5 +186,5 @@ export async function loadPrintable(repo: StudioRepo, docId: string) {
   if (version.outdated) throw outdated();
   if (version.claims.length) throw new StudioError("Resuelve los avisos antes de descargar.", 409, "claims_pending");
   const photo = doc.kind === "cv" && base.photo_path ? await repo.download(base.photo_path) : null;
-  return { kind: doc.kind, language: doc.language, content: version.content, base: base.content, job, photo };
+  return { kind: doc.kind, language: doc.language, content: version.content, base: localize(base.content, version.content.labels), job, photo };
 }

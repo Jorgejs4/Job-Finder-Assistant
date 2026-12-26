@@ -47,8 +47,10 @@ export const docKindSchema = z.enum(["cv", "cover_letter"]);
 
 export type Experience = z.infer<typeof experienceSchema>;
 export type BaseCv = z.infer<typeof baseCvSchema>;
-export type CvContent = BaseCv;
-export type LetterContent = z.infer<typeof letterSchema>;
+/** Texto original del CV base → traducción. Se guarda con cada versión en inglés; el navegador no puede cambiarlo. */
+export type Labels = Record<string, string>;
+export type CvContent = BaseCv & { labels?: Labels };
+export type LetterContent = z.infer<typeof letterSchema> & { labels?: Labels };
 export type AiCv = z.infer<typeof aiCvSchema>;
 export type ExtractedCv = z.infer<typeof extractedCvSchema>;
 export type Language = z.infer<typeof languageSchema>;
