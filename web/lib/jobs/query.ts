@@ -1,3 +1,4 @@
+import { CHECKED_SOURCES, FRESH_DAYS, RECHECK_MS } from "./availability";
 import type { Job } from "./types";
 
 export type Sort = "score" | "recent" | "salary";
@@ -7,15 +8,33 @@ export type View = "active" | "unanalyzed" | "archived";
 
 export const normalize = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 
-export function inView(job: Job, view: View): boolean {
-  if (view === "archived") return job.archived;
-  return !job.archived && (view === "unanalyzed") === (job.score === null);
+/** Años de experiencia que pueden pedir las ofertas; null es sin límite. */
+export type Range = { min: number | null; max: number | null };
+export const ANY_RANGE: Range = { min: null, max: null };
+
+/** Sigue abierta y pide la experiencia que buscas. Lo que la oferta no dice no la oculta. */
+export function visible(job: Job, range: Range, now = Date.now()): boolean {
+  if (job.closed || !(Date.parse(job.lastSeen) >= now - FRESH_DAYS * 86_400_000)) return false;
+  return job.experience === null || ((range.min === null || job.experience >= range.min) && (range.max === null || job.experience <= range.max));
 }
 
-export function queryJobs(jobs: Job[], view: View, filters: Filters): Job[] {
+/** Tus candidaturas se ven siempre, aunque la oferta se haya cerrado. */
+export function inView(job: Job, view: View, range: Range = ANY_RANGE, now = Date.now()): boolean {
+  if (view === "archived") return job.archived;
+  return !job.archived && (view === "unanalyzed") === (job.score === null) && (job.status !== "Nuevo" || visible(job, range, now));
+}
+
+const TOP = 30;
+/** De las primeras que vas a ver, las que conviene volver a comprobar en su portal. */
+export function toCheck(jobs: Job[], range: Range, tried: ReadonlySet<string>, now = Date.now()): string[] {
+  return queryJobs(jobs, "active", NO_FILTERS, range, now).slice(0, TOP)
+    .filter((job) => CHECKED_SOURCES.includes(job.source) && !job.closed && !tried.has(job.id) && !(Date.parse(job.lastSeen) > now - RECHECK_MS)).map((job) => job.id);
+}
+
+export function queryJobs(jobs: Job[], view: View, filters: Filters, range: Range = ANY_RANGE, now = Date.now()): Job[] {
   const words = normalize(filters.search).split(/\s+/).filter(Boolean);
   const found = jobs.filter((job) => {
-    if (!inView(job, view)) return false;
+    if (!inView(job, view, range, now)) return false;
     if (filters.mode && job.mode !== filters.mode) return false;
     if (filters.source && job.source !== filters.source) return false;
     if (filters.status && job.status !== filters.status) return false;

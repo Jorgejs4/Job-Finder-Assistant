@@ -7,12 +7,14 @@ export const isStatus = (value: unknown): value is Status => STATUSES.includes(v
 export type Job = {
   id: string; title: string; company: string; location: string; source: string; status: Status; archived: boolean; archiveReason: string;
   createdAt: string; score: number | null; mode: string; salary: number; salaryEstimated: boolean; tech: string[];
+  /** Años que pide la oferta; null si no lo dice. */
+  experience: number | null; closed: boolean; lastSeen: string;
 };
 
 export const SLIM_COLUMNS = [
-  "id,title,company,location,source,status,archived,archive_reason,created_at,salary_min,is_remote",
+  "id,title,company,location,source,status,archived,archive_reason,created_at,salary_min,is_remote,sync_status,last_seen_at",
   "score:analysis->match_score", "mode:analysis->>work_mode", "salary:analysis->>salary", "estimated:analysis->>estimated_salary",
-  "is_estimate:analysis->salary_is_estimate", "tech:analysis->tech_stack",
+  "is_estimate:analysis->salary_is_estimate", "tech:analysis->tech_stack", "years:analysis->required_experience", "stated_years:raw_data->required_years",
 ].join(",");
 
 /** «38000», «38.000 €», «38.000 - 45.000 €» o «38k» → 38000. Lo que no parece un sueldo anual se ignora. */
@@ -39,8 +41,12 @@ export function toJob(row: any): Job {
     salary: direct || parseSalary(row.estimated),
     salaryEstimated: direct ? row.is_estimate === true : true,
     tech: Array.isArray(row.tech) ? row.tech.map(String) : [],
+    experience: [row.years, row.stated_years].find((value) => typeof value === "number" && value >= 0) ?? null,
+    closed: isClosed(row.sync_status), lastSeen: row.last_seen_at || "",
   };
 }
+
+export const isClosed = (syncStatus: unknown) => syncStatus === "closed" || syncStatus === "invalidated_by_user";
 
 /** «JobSpy/indeed» e «Indeed» son el mismo portal para quien busca. */
 function cleanSource(source: unknown): string {

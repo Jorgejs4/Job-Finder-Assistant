@@ -22,6 +22,7 @@ export default function Board({ jobs, loading, applications, update, goToOffers 
       return <section key={status} aria-label={status}><h2>{status} <small>{column.length}</small></h2>
         {column.map((job) => { const { since, interview_at } = applications[job.id] || {}, days = waiting(job); return <div className="ticket" key={job.id}>
           <button onClick={() => setOpenId(job.id)}><strong>{job.title}</strong><span>{job.company}</span></button>
+          {job.closed && <small>Cerrada: ya no está en el portal</small>}
           {status === "Entrevista" && interview_at ? <small>{new Date(interview_at).toLocaleString("es-ES", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</small>
             : since && <small className={days !== null && days >= REMINDER_DAYS ? "late" : undefined}>{days !== null ? (days ? `Sin respuesta desde hace ${plural(days, "día", "días")}` : "Aplicado hoy") : `Desde el ${day(since)}`}</small>}
           <Choice label={`Estado de ${job.title}`} value={job.status} onChange={(next) => void update(job, { status: next as Status })} options={STATUSES.map((name) => [name, name === "Nuevo" ? "Dejar de seguir" : name])} />

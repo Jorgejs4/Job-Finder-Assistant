@@ -1,20 +1,20 @@
 "use client";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { countBy, inView, NO_FILTERS, queryJobs, toCsv, type Filters, type Sort, type View } from "../../lib/jobs/query";
+import { countBy, inView, NO_FILTERS, queryJobs, toCsv, type Filters, type Range, type Sort, type View } from "../../lib/jobs/query";
 import { STATUSES, type Job, type Status } from "../../lib/jobs/types";
 import { day, euros, plural, type Application } from "./data";
 import Detail from "./detail";
 
-type Props = { view: View; jobs: Job[]; loading: boolean; applications: Record<string, Application>; update: (job: Job, patch: { status?: Status; archived?: boolean; interview_at?: string | null }) => Promise<boolean> };
+type Props = { view: View; jobs: Job[]; range: Range; loading: boolean; checking: boolean; applications: Record<string, Application>; update: (job: Job, patch: { status?: Status; archived?: boolean; interview_at?: string | null }) => Promise<boolean> };
 const STEP = 50;
 
-export default function Offers({ view, jobs, loading, applications, update }: Props) {
+export default function Offers({ view, jobs, range, loading, checking, applications, update }: Props) {
   const [filters, setFilters] = useState<Filters>({ ...NO_FILTERS, sort: view === "active" ? "score" : "recent" });
   const [limit, setLimit] = useState(STEP), [selectedId, setSelectedId] = useState<string | null>(null);
   const list = useRef<HTMLUListElement>(null), more = useRef<HTMLButtonElement>(null);
   const deferred = useDeferredValue(filters);
-  const pool = useMemo(() => jobs.filter((job) => inView(job, view)), [jobs, view]);
-  const found = useMemo(() => queryJobs(pool, view, deferred), [pool, view, deferred]);
+  const pool = useMemo(() => jobs.filter((job) => inView(job, view, range)), [jobs, view, range]);
+  const found = useMemo(() => queryJobs(pool, view, deferred, range), [pool, view, deferred, range]);
   const modes = useMemo(() => countBy(pool, (job) => job.mode), [pool]), sources = useMemo(() => countBy(pool, (job) => job.source), [pool]);
   const selected = selectedId ? jobs.find((job) => job.id === selectedId) : undefined;
   const set = (patch: Partial<Filters>) => { setFilters((current) => ({ ...current, ...patch })); setLimit(STEP); list.current?.scrollTo(0, 0); };
@@ -57,6 +57,7 @@ export default function Offers({ view, jobs, loading, applications, update }: Pr
     </div>
     <div className="list-head">
       <span aria-live="polite">{loading && !pool.length ? "Cargando ofertas…" : plural(found.length, "oferta", "ofertas")}</span>
+      {checking && view === "active" && <small className="muted">Comprobando si siguen abiertas…</small>}
       {filtered && <button className="link-button" onClick={() => set({ ...NO_FILTERS, sort: filters.sort })}>Quitar filtros</button>}
       <Choice label="Ordenar" value={filters.sort} onChange={(sort) => set({ sort: sort as Sort })} options={[...(view === "unanalyzed" ? [] : [["score", "Mejor encaje"] as Option]), ["recent", "Más recientes"], ["salary", "Mayor salario"]]} />
       <button className="link-button" onClick={download} disabled={!found.length}>Descargar CSV</button>
@@ -67,10 +68,10 @@ export default function Offers({ view, jobs, loading, applications, update }: Pr
           <Score value={job.score} />
           <span className="offer-main"><strong>{job.title}</strong><span>{job.company || "Empresa sin indicar"}</span>
             <small>{[job.location, job.location.toLowerCase().includes(job.mode.toLowerCase()) ? "" : job.mode].filter(Boolean).join(", ") || "Sin ubicación"}</small>{job.archived && job.archiveReason && <small>{job.archiveReason}</small>}</span>
-          <span className="offer-side">{job.salary > 0 && <b>{job.salaryEstimated ? "≈ " : ""}{euros(job.salary)}</b>}<small>{job.createdAt && day(job.createdAt)}</small>{job.status !== "Nuevo" && <span className="pill">{job.status}</span>}</span>
+          <span className="offer-side">{job.salary > 0 && <b>{job.salaryEstimated ? "≈ " : ""}{euros(job.salary)}</b>}<small>{job.createdAt && day(job.createdAt)}</small>{job.closed && <span className="pill">Cerrada</span>}{job.status !== "Nuevo" && <span className="pill">{job.status}</span>}</span>
         </button></li>)}
         {found.length > limit && <li><button ref={more} className="link-button more" onClick={() => setLimit(limit + STEP)}>Mostrar más</button></li>}
-        {!found.length && !loading && <li className="empty-list">{filtered ? <>Ninguna oferta cumple estos filtros. <button className="link-button" onClick={() => set({ ...NO_FILTERS, sort: filters.sort })}>Quitar filtros</button></> : view === "unanalyzed" ? "Todas tus ofertas están analizadas." : view === "archived" ? "No tienes ofertas archivadas." : "Aún no hay ofertas. Lanza una búsqueda desde Búsquedas."}</li>}
+        {!found.length && !loading && <li className="empty-list">{filtered ? <>Ninguna oferta cumple estos filtros. <button className="link-button" onClick={() => set({ ...NO_FILTERS, sort: filters.sort })}>Quitar filtros</button></> : view === "unanalyzed" ? "No queda ninguna oferta por analizar." : view === "archived" ? "No tienes ofertas archivadas." : "No hay ofertas disponibles ahora mismo. Lanza una búsqueda desde Búsquedas o amplía la experiencia en Configuración."}</li>}
       </ul>
       <div className="detail">{selected
         ? <Detail key={selected.id} job={selected} application={applications[selected.id]} onClose={() => { const id = selected.id; setSelectedId(null); setTimeout(() => list.current?.querySelector<HTMLElement>(`[data-id="${id}"]`)?.focus()); }} onUpdate={(patch) => update(selected, patch)} onArchive={() => archive(selected)} />

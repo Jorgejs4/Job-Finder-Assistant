@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { workflowConfigSchema } from "../workflow-config";
 import { archiveReason, planRefilter, workMode, type RuleInput } from "./archive-rules";
-import { countBy, daysSince, median, NO_FILTERS, queryJobs, skillDemand, toCsv } from "./query";
+import { checkOffer, classify, isCheckable } from "./availability";
+import { ANY_RANGE, countBy, daysSince, inView, median, NO_FILTERS, queryJobs, skillDemand, toCheck, toCsv } from "./query";
 import { parseSalary, toJob, type Job } from "./types";
 
-const job = (extra: Partial<Job>): Job => ({ id: "1", title: "Backend", company: "Acme", location: "Sevilla", source: "Indeed", status: "Nuevo", archived: false, archiveReason: "", createdAt: "2026-12-01", score: 50, mode: "Remoto", salary: 30000, salaryEstimated: false, tech: [], ...extra });
+const job = (extra: Partial<Job>): Job => ({ id: "1", title: "Backend", company: "Acme", location: "Sevilla", source: "Indeed", status: "Nuevo", archived: false, archiveReason: "", createdAt: "2026-12-01", score: 50, mode: "Remoto", salary: 30000, salaryEstimated: false, tech: [], experience: null, closed: false, lastSeen: new Date().toISOString(), ...extra });
 const rule = (extra: Partial<RuleInput>): RuleInput => ({ id: "1", title: "Backend", location: "Sevilla, España", description: "", status: "Nuevo", archived: false, archive_reason: null, score: 50, mode: "Presencial", ...extra });
 
 describe("ofertas", () => {
@@ -44,6 +45,44 @@ describe("ofertas", () => {
   });
 });
 
+describe("ofertas disponibles", () => {
+  const old = new Date(Date.now() - 8 * 86_400_000).toISOString(), yesterday = new Date(Date.now() - 86_400_000).toISOString();
+  it("oculta las cerradas y las que hace días que no se ven, pero no tus candidaturas ni el archivo", () => {
+    const shown = (extra: Partial<Job>, view: "active" | "archived" = "active") => inView(job(extra), view);
+    expect([shown({}), shown({ closed: true }), shown({ lastSeen: old }), shown({ lastSeen: "" })]).toEqual([true, false, false, false]);
+    expect([shown({ closed: true, status: "Aplicado" }), shown({ closed: true, archived: true }, "archived")]).toEqual([true, true]);
+  });
+  it("respeta el rango de experiencia y enseña lo que no lo dice", () => {
+    const shown = (experience: number | null) => inView(job({ experience }), "active", { min: 1, max: 3 });
+    expect([null, 0, 1, 3, 4].map(shown)).toEqual([true, false, true, true, false]);
+    expect(inView(job({ experience: 15 }), "active", ANY_RANGE)).toBe(true);
+  });
+  it("lee experiencia y cierre de la base de datos", () => {
+    expect(toJob({ id: "a", years: 0, stated_years: 5 }).experience).toBe(0);
+    expect(toJob({ id: "a", years: -1, stated_years: 5 }).experience).toBe(5);
+    expect(toJob({ id: "a", years: null }).experience).toBeNull();
+    expect([toJob({ id: "a", sync_status: "missing" }).closed, toJob({ id: "a", sync_status: "closed" }).closed]).toEqual([false, true]);
+  });
+  it("comprueba solo lo primero, de portales que lo permiten y sin repetir", () => {
+    const jobs = [job({ id: "a", source: "LinkedIn", lastSeen: yesterday }), job({ id: "b", source: "Indeed", lastSeen: yesterday }), job({ id: "c", source: "LinkedIn" }), job({ id: "d", source: "Remotive", lastSeen: yesterday })];
+    expect(toCheck(jobs, ANY_RANGE, new Set(["d"]))).toEqual(["a"]);
+    const many = Array.from({ length: 40 }, (_, i) => job({ id: String(i), source: "LinkedIn", lastSeen: yesterday }));
+    expect(toCheck(many, ANY_RANGE, new Set())).toHaveLength(30);
+  });
+  it("solo da por cerrada una respuesta clara", () => {
+    expect([classify(404, "", ""), classify(200, "", "JobPosting"), classify(200, "", "JobPosting No longer accepting applications"), classify(200, "", "captcha"), classify(429, "", ""), classify(500, "", "JobPosting")])
+      .toEqual(["closed", "open", "closed", "unknown", "unknown", "unknown"]);
+  });
+  it("nunca abre direcciones de fuera de los portales, tampoco al redirigir", async () => {
+    expect(["https://es.linkedin.com/jobs/view/1", "http://remotive.com/1", "https://remotive.com.evil.test/", "https://localhost/", "https://remotive.com:8443/", "//x", ""].map(isCheckable)).toEqual([true, false, false, false, false, false, false]);
+    const visited: string[] = [];
+    const redirect = (async (url: string) => { visited.push(url); return new Response(null, { status: 302, headers: { location: "https://169.254.169.254/" } }); }) as unknown as typeof fetch;
+    expect(await checkOffer("https://remotive.com/1", redirect)).toBe("unknown");
+    expect(visited).toEqual(["https://remotive.com/1"]);
+    expect(await checkOffer("https://remotive.com/1", (async () => { throw new Error("red"); }) as unknown as typeof fetch)).toBe("unknown");
+  });
+});
+
 describe("reglas de archivado", () => {
   it("decide la modalidad por ubicación, título y descripción antes que por la IA", () => {
     expect([workMode(rule({ location: "Remoto" })), workMode(rule({ title: "Dev híbrido" })), workMode(rule({ mode: "Remoto", location: "Madrid, España" })), workMode(rule({ mode: "Remoto", location: "España" }))])
@@ -57,7 +96,7 @@ describe("reglas de archivado", () => {
   });
   it("respeta lo manual, lo no analizado y las candidaturas en marcha", () => {
     const out = { location: "Madrid, España" };
-    expect(planRefilter([rule({ ...out, status: "Aplicado" }), rule({ ...out, score: null }), rule({ archived: true, archive_reason: "Archivado manualmente" }), rule({ archived: true, archive_reason: "manual" })], ["Sevilla"])).toEqual([]);
+    expect(planRefilter([rule({ ...out, status: "Aplicado" }), rule({ ...out, score: null }), rule({ archived: true, archive_reason: "Archivado manualmente" }), rule({ archived: true, archive_reason: "manual" }), rule({ archived: true, archive_reason: "De otra profesión" })], ["Sevilla"])).toEqual([]);
     expect(planRefilter([rule({ id: "x", archived: true, archive_reason: "match < 10% (5%)" }), rule({ id: "y", ...out })], ["Sevilla"]))
       .toEqual([{ id: "x", archived: false, reason: null }, { id: "y", archived: true, reason: "Presencial fuera de tus ubicaciones" }]);
   });
@@ -66,6 +105,6 @@ describe("reglas de archivado", () => {
 describe("configuración", () => {
   it("rellena valores y rechaza lo que el buscador no aceptaría", () => {
     expect(workflowConfigSchema.parse({ locations: ["Sevilla", "Sevilla"] })).toMatchObject({ locations: ["Sevilla"], frequency_hours: 12 });
-    for (const bad of [{ locations: [] }, { schedule_time: "25:00" }, { frequency_hours: 0 }, { max_jobs_per_scraper: 5000 }]) expect(workflowConfigSchema.safeParse(bad).success).toBe(false);
+    for (const bad of [{ locations: [] }, { schedule_time: "25:00" }, { frequency_hours: 0 }, { max_jobs_per_scraper: 5000 }, { min_offer_experience: 5, max_offer_experience: 2 }, { max_offer_experience: 21 }]) expect(workflowConfigSchema.safeParse(bad).success).toBe(false);
   });
 });

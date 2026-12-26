@@ -7,7 +7,7 @@ import json
 from datetime import time
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class WorkflowConfig(BaseModel):
@@ -17,6 +17,9 @@ class WorkflowConfig(BaseModel):
 
     locations: list[str] = Field(default_factory=lambda: ["Remoto"], min_length=1, max_length=20)
     years_of_experience: int = Field(default=0, ge=0, le=60)
+    # Años que pueden pedir las ofertas; vacío es sin límite. No entran en analysis_hash: cambiarlos no repite análisis.
+    min_offer_experience: int | None = Field(default=None, ge=0, le=20)
+    max_offer_experience: int | None = Field(default=None, ge=0, le=20)
     min_salary: int | None = Field(default=20000, ge=0, le=2_000_000)
     max_jobs_per_scraper: int = Field(default=250, ge=1, le=2_000)
     use_jobspy: bool = True
@@ -48,6 +51,13 @@ class WorkflowConfig(BaseModel):
         except ValueError as exc:
             raise ValueError("schedule_time debe usar HH:MM") from exc
         return value[:5]
+
+    @model_validator(mode="after")
+    def valid_experience_range(self) -> "WorkflowConfig":
+        low, high = self.min_offer_experience, self.max_offer_experience
+        if low is not None and high is not None and low > high:
+            raise ValueError("la experiencia mínima no puede superar a la máxima")
+        return self
 
     @classmethod
     def from_mapping(cls, value: "WorkflowConfig | dict[str, Any] | None") -> "WorkflowConfig":

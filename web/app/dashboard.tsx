@@ -14,7 +14,7 @@ type Refilter = { archived: number; restored: number; reasons: { name: string; c
 export default function Dashboard({ email, initialTab }: { email: string; initialTab?: string }) {
   const [tab, setTab] = useState<Tab>(isTab(initialTab) ? initialTab : "active");
   const [message, setMessage] = useState(""), [busy, setBusy] = useState(false), [plan, setPlan] = useState<Refilter | null>(null);
-  const { jobs, panel, setPanel, loading, error, setError, reload, update } = usePanel();
+  const { jobs, panel, setPanel, loading, checking, range, error, setError, reload, update } = usePanel();
 
   function open(next: Tab) { setTab(next); setMessage(""); setError(""); setPlan(null); window.history.replaceState(null, "", next === "active" ? "/" : `/?tab=${next}`); }
   async function run<T>(task: () => Promise<T>, done: (result: T) => void) {
@@ -41,7 +41,7 @@ export default function Dashboard({ email, initialTab }: { email: string; initia
       {plan.reasons.length > 0 && <ul>{plan.reasons.map(({ name, count }) => <li key={name}>{name}: {count.toLocaleString("es-ES")}</li>)}</ul>}
       <p>No se toca lo que archivaste a mano ni tus candidaturas. Puedes desarchivar cualquiera después.</p>
       <div className="actions"><button className="button primary" disabled={busy} onClick={() => refilter(true)}>{busy ? "Aplicando…" : "Aplicar filtro"}</button><button className="button secondary" disabled={busy} onClick={() => setPlan(null)}>Cancelar</button></div></div>}
-    {(tab === "active" || tab === "unanalyzed" || tab === "archived") && <Offers key={tab} view={tab} {...shared} />}
+    {(tab === "active" || tab === "unanalyzed" || tab === "archived") && <Offers key={tab} view={tab} range={range} checking={checking} {...shared} />}
     {tab === "applications" && <Board {...shared} goToOffers={() => open("active")} />}
     {tab === "stats" && <Stats jobs={jobs} skills={panel?.skills ?? null} loading={loading} />}
     {tab === "runs" && (pending || <Runs runs={panel!.runs} schedule={panel!.schedule} busy={busy} onSearch={() => launch("search")} />)}

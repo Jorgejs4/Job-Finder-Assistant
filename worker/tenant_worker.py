@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import PurePosixPath
 from typing import Any, Callable, Iterable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from utils.offer_rules import OFF_PROFILE_REASON, outside_experience, required_years
 from utils.tenant_repository import Job, JobRun, TenantRepository
 from utils.workflow_config import WorkflowConfig
+from worker.availability import check_jobs, is_available, is_closed
 from worker.private_logs import run_private, workflow_inputs
 
 
@@ -53,7 +56,32 @@ def _expand_search_roles(roles: Iterable[str]) -> list[str]:
             if candidate and candidate.casefold() not in seen:
                 seen.add(candidate.casefold())
                 expanded.append(candidate)
-    return expanded or ["software developer", "desarrollador de software"]
+    return expanded
+
+
+def profile_text(content: dict[str, Any] | None, cv_text: str) -> str:
+    """El CV confirmado en la web manda sobre el archivo subido."""
+    return json.dumps(content, ensure_ascii=False, sort_keys=True) if content else cv_text
+
+
+def search_profile(gemini: Any, text: str, content: dict[str, Any] | None, preferred: list[str] | None = None) -> tuple[list[str], str]:
+    """Puestos que buscar y descripción de la profesión. Si Gemini falla, usa los puestos del CV."""
+    try:
+        profile = gemini.analyze_cv(text)
+        roles, summary, skills = list(profile.recommended_roles), profile.summary, list(profile.key_skills)
+    except Exception as exc:
+        print(f"[Perfil] No se pudo analizar el CV: {type(exc).__name__}")
+        content = content or {}
+        roles = [str(item.get("role") or "") for item in content.get("experience") or []]
+        summary, skills = str(content.get("summary") or ""), []
+    roles = [role for role in (preferred or roles) if role.strip()][:4]
+    return roles, f"Puestos: {', '.join(roles)}\nHabilidades: {', '.join(skills[:20])}\n{summary}".strip()
+
+
+def job_years(job: Job) -> int | None:
+    """Lo que dedujo la IA y, si no hay análisis, lo que dice el texto."""
+    years = (job.analysis or {}).get("required_experience")
+    return years if isinstance(years, int) else (job.raw_data or {}).get("required_years")
 
 
 def analyze_job(gemini: Any, cv_text: str, job: Job, settings: WorkflowConfig) -> dict[str, Any]:
@@ -62,7 +90,10 @@ def analyze_job(gemini: Any, cv_text: str, job: Job, settings: WorkflowConfig) -
     match = gemini.match_offer(cv_text, job.title, description, settings.years_of_experience)
     analysis = {**match.model_dump(), "details_pending": False}
     try:
-        analysis.update(gemini.match_details(cv_text, job.title, description, match).model_dump())
+        details = gemini.match_details(cv_text, job.title, description, match).model_dump()
+        if (details.get("required_experience") or 0) < 0:
+            details["required_experience"] = None
+        analysis.update(details)
     except Exception as exc:
         print(f"[Detalles] Se reintentará en la próxima ejecución: {type(exc).__name__}")
         analysis["details_pending"] = True
@@ -78,12 +109,86 @@ class TenantWorker:
         scrapers: Iterable[Any] = (),
         analyzer: Callable[..., Any] | None = None,
         cv_loader: Callable[[str], str] | None = None,
+        off_profile: Callable[[list[str]], set[int]] | None = None,
+        profile_key: str | None = None,
+        checker: Callable[[Iterable[Job]], dict[str, str]] | None = None,
     ):
         self.repo = TenantRepository(client, user_id)
         self.scrapers = list(scrapers)
         self.analyzer = analyzer
         self.cv_loader = cv_loader
         self.cv_text = ""
+        self.off_profile = off_profile
+        self.profile_key = profile_key
+        self.checker = checker
+
+    def _judge(self, jobs: list[Job], *, batch: int = 100) -> dict[int, bool]:
+        """{posición: es de otra profesión}. Lo que Gemini no pudo revisar no aparece."""
+        verdicts: dict[int, bool] = {}
+        if not self.off_profile or not self.profile_key:
+            return verdicts
+        for start in range(0, len(jobs), batch):
+            group = jobs[start:start + batch]
+            try:
+                off = self.off_profile([job.title for job in group])
+            except Exception as exc:
+                print(f"[Perfil] Grupo sin revisar: {type(exc).__name__}")
+                continue
+            verdicts.update({start + index: index in off for index in range(len(group))})
+        return verdicts
+
+    def _drop_off_profile(self, jobs: list[Job]) -> list[Job]:
+        """Quita antes de guardar las ofertas nuevas de otra profesión."""
+        unique = list({job.canonical_url: job for job in jobs}.values())
+        if not self.off_profile or not self.profile_key:
+            return unique
+        known = {job.canonical_url for job in self.repo.list_jobs()}
+        fresh = [job for job in unique if job.canonical_url not in known]
+        verdicts = self._judge(fresh)
+        dropped = {fresh[index].canonical_url for index, off in verdicts.items() if off}
+        for index, off in verdicts.items():
+            if not off:
+                fresh[index].profile_key = self.profile_key
+        return [job for job in unique if job.canonical_url not in dropped]
+
+    def _refresh_saved(self) -> None:
+        """Comprueba qué sigue abierto y archiva lo guardado que es de otra profesión."""
+        if not self.checker and not self.off_profile:
+            return
+        jobs = [job for job in self.repo.list_jobs() if job.id]
+        now = datetime.now(timezone.utc).isoformat()
+        states = self.checker(jobs) if self.checker else {}
+        opened = [job_id for job_id, state in states.items() if state == "open"]
+        closed = [job_id for job_id, state in states.items() if state == "closed"]
+        self.repo.update_jobs(opened, {"sync_status": "active", "last_seen_at": now})
+        self.repo.update_jobs(closed, {"sync_status": "closed", "invalidated_at": now, "invalid_reason": "Ya no está en el portal"})
+        for job in jobs:
+            if states.get(job.id) == "open":
+                job.last_seen_at = now
+            elif states.get(job.id) == "closed":
+                job.sync_status = "closed"
+        print(f"[Disponibilidad] {len(opened)} abiertas y {len(closed)} cerradas")
+
+        visible = [job for job in jobs if is_available(job)]
+        for job in visible:
+            years = required_years(job.title, job.description) if job_years(job) is None else None
+            if years is not None:
+                self.repo.update_job(job.id, {"raw_data": {**job.raw_data, "required_years": years}})
+
+        # Lo que archivó el usuario o tiene una candidatura en marcha no se toca.
+        pending = [
+            job for job in visible
+            if job.profile_key != self.profile_key and job.status == "Nuevo"
+            and (not job.archived or job.archive_reason == OFF_PROFILE_REASON)
+        ]
+        verdicts = self._judge(pending)
+        off = [pending[index].id for index, value in verdicts.items() if value]
+        back = [pending[index].id for index, value in verdicts.items() if not value and pending[index].archived]
+        fine = [pending[index].id for index, value in verdicts.items() if not value and not pending[index].archived]
+        self.repo.update_jobs(off, {"archived": True, "archive_reason": OFF_PROFILE_REASON, "profile_key": self.profile_key})
+        self.repo.update_jobs(back, {"archived": False, "archive_reason": None, "profile_key": self.profile_key})
+        self.repo.update_jobs(fine, {"profile_key": self.profile_key})
+        print(f"[Perfil] {len(off)} archivadas por ser de otra profesión y {len(back)} recuperadas")
 
     def run(self, config: WorkflowConfig | dict[str, Any] | None = None, *, reanalyze: bool | None = None) -> dict[str, int]:
         settings = WorkflowConfig.from_mapping(config)
@@ -107,10 +212,17 @@ class TenantWorker:
                     print(f"[Scraper] Error aislado: {exc}")
             jobs = [self._normalize(item) for item in collected if item.get("link") or item.get("canonical_url")]
             observed_urls = {job.canonical_url for job in jobs}
-            saved = self.repo.sync_jobs(run.id, jobs)
+            saved = self.repo.sync_jobs(run.id, self._drop_off_profile(jobs))
             self.repo.mark_missing(observed_urls, completed_sources)
+            self._refresh_saved()
+            if self.checker or self.off_profile:
+                current = {job.id: job for job in self.repo.list_jobs()}
+                saved = [current.get(job.id, job) for job in saved]
         else:
+            self._refresh_saved()
             saved = self.repo.list_jobs(include_archived=False)
+            if self.checker:
+                saved = [job for job in saved if is_available(job)]
 
         analyzed = 0
         cached = 0
@@ -118,6 +230,10 @@ class TenantWorker:
         limit = settings.reanalysis_limit if do_reanalyze else settings.max_gemini_jobs
         try:
             for job in saved:
+                if is_closed(job) or (job.archived and job.archive_reason == OFF_PROFILE_REASON):
+                    continue
+                if outside_experience(job_years(job), settings.min_offer_experience, settings.max_offer_experience):
+                    continue
                 content_hash = _hash({"title": job.title, "company": job.company, "description": job.description, "url": job.canonical_url})
                 analysis_hash = settings.analysis_hash()
                 pending = bool((job.analysis or {}).get("details_pending"))
@@ -164,6 +280,10 @@ class TenantWorker:
         )
         data.setdefault("source_job_id", data["canonical_url"])
         data.setdefault("raw_data", dict(item))
+        years = required_years(str(data.get("title") or ""), data.get("description"))
+        if years is not None:
+            data["raw_data"] = {**data["raw_data"], "required_years": years}
+        data["last_seen_at"] = datetime.now(timezone.utc).isoformat()
         return Job.model_validate(data)
 
     @staticmethod
@@ -215,7 +335,8 @@ def main() -> dict[str, int]:
     from scrapers.getonbrd_scraper import GetOnBoardScraper
     from scrapers.jobfluent_scraper import JobfluentScraper
 
-    worker_profile = TenantRepository(client, user_id).get_profile()
+    repository = TenantRepository(client, user_id)
+    worker_profile = repository.get_profile()
     # Las primeras versiones guardaban el path dentro de preferences; las
     # actuales lo guardan en cv_path. Mantener ambos formatos permite que un
     # CV visible en el dashboard siga siendo utilizable por Actions después
@@ -235,15 +356,12 @@ def main() -> dict[str, int]:
     if not cv_text.strip():
         raise SystemExit("El CV se descargó, pero no contiene texto extraíble.")
 
-    roles = ["software developer"]
-    if worker_profile and worker_profile.preferences.get("roles"):
-        roles = worker_profile.preferences["roles"][:4]
-    else:
-        try:
-            roles = gemini.analyze_cv(cv_text).recommended_roles[:4] or roles
-        except Exception as exc:
-            print(f"[Perfil] No se pudieron extraer roles: {exc}")
+    confirmed = repository.get_confirmed_cv()
+    text = profile_text(confirmed, cv_text)
+    roles, profession = search_profile(gemini, text, confirmed, worker_profile.preferences.get("roles"))
     roles = _expand_search_roles(roles)
+    if not roles:
+        raise SystemExit("No se pudo saber qué puestos buscar a partir del CV.")
     print(f"[Perfil] Consultas de puestos ({len(roles)}): {', '.join(roles)}")
 
     scraper_classes = [
@@ -273,6 +391,9 @@ def main() -> dict[str, int]:
         scrapers=role_scrapers,
         analyzer=lambda job, config: analyze_job(gemini, cv_text, job, config),
         cv_loader=load_cv,
+        off_profile=lambda titles: gemini.off_profile_titles(profession, titles),
+        profile_key=_hash(text),
+        checker=check_jobs,
     )
     return worker.run(settings)
 

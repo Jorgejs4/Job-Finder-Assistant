@@ -1,13 +1,18 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, json } from "../../lib/api";
+import { workflowConfigSchema } from "../../lib/workflow-config";
+import type { State } from "../../lib/jobs/availability";
 import { PARTS } from "../../lib/jobs/paging";
+import { toCheck, type Range } from "../../lib/jobs/query";
 import type { Job, Status } from "../../lib/jobs/types";
 
 export type Application = { since?: string | null; interview_at?: string | null };
 export type Run = { id: string; status: string; started_at: string; finished_at: string | null; stats: { found?: number; cached?: number; analyzed?: number } | null; errors: unknown[] | null };
 export type Schedule = { next_run_at: string; enabled: boolean } | null;
 export type Panel = { workflow: Record<string, unknown>; applications: Record<string, Application>; schedule: Schedule; runs: Run[]; skills: string[] | null };
+
+const MAX_CHECKS = 60;
 
 /** Descarga las ofertas una vez; a partir de ahí filtrar y ordenar es instantáneo. */
 export function usePanel() {
@@ -38,7 +43,27 @@ export function usePanel() {
     } catch (e) { swap(job); setError((e as Error).message); return false; }
   }, []);
 
-  return { jobs, panel, setPanel, loading, error, setError, reload, update };
+  const workflow = panel?.workflow;
+  const range = useMemo<Range>(() => {
+    const years = (key: "min_offer_experience" | "max_offer_experience") => workflowConfigSchema.shape[key].safeParse(workflow?.[key] ?? null).data ?? null;
+    return { min: years("min_offer_experience"), max: years("max_offer_experience") };
+  }, [workflow]);
+
+  // Al abrir se comprueba en su portal lo primero de la lista; al quitar una cerrada, sube otra y se comprueba también.
+  const tried = useRef(new Set<string>()), [checking, setChecking] = useState(false);
+  useEffect(() => {
+    if (loading || checking || !panel || tried.current.size >= MAX_CHECKS) return;
+    const ids = toCheck(jobs, range, tried.current).slice(0, 10);
+    if (!ids.length) return;
+    ids.forEach((id) => tried.current.add(id));
+    setChecking(true);
+    api<{ states: Record<string, State>; checkedAt: string }>("/api/jobs/check", json("POST", { ids }))
+      .then(({ states, checkedAt }) => setJobs((all) => all.map((job) => states[job.id] === "closed" ? { ...job, closed: true } : states[job.id] === "open" ? { ...job, lastSeen: checkedAt } : job)))
+      .catch(() => { tried.current = new Set(Array.from({ length: MAX_CHECKS }, String)); }) // Sin comprobar, la lista sigue sirviendo.
+      .finally(() => setChecking(false));
+  }, [jobs, range, panel, loading, checking]);
+
+  return { jobs, panel, setPanel, loading, checking, range, error, setError, reload, update };
 }
 
 export const euros = (value: number) => `${value.toLocaleString("es-ES")} €`;

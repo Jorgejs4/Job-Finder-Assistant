@@ -1,0 +1,39 @@
+"""Reglas compartidas sobre qué ofertas interesan. La web aplica las mismas en `web/lib/jobs`."""
+
+from __future__ import annotations
+
+import re
+
+OFF_PROFILE_REASON = "De otra profesión"
+
+_YEARS = r"(\d{1,2})\s*(?:\+|[-–]\s*\d{1,2}|(?:a|to|o)\s+\d{1,2})?\s*\+?\s*(?:a[ñn]os?|years?|yrs?)"
+# Solo cuenta lo que se exige: «empresa con 20 años de experiencia» no dice nada del puesto.
+_REQUIRED = [
+    re.compile(rf"(?:m[ií]nim[oa]s?(?:\s+de)?|al menos|como m[ií]nimo|at least|minimum(?:\s+of)?)\s*:?\s*{_YEARS}"),
+    re.compile(rf"experiencia\s+(?:m[ií]nima|requerida)\s*(?:de\s+)?:?\s*{_YEARS}"),
+    re.compile(r"(\d{1,2})\s*\+\s*(?:years?|yrs?|a[ñn]os?)"),
+]
+_SENIOR = re.compile(r"\b(?:senior|sénior|sr)\b")
+_JUNIOR = re.compile(r"\b(?:junior|júnior|jr|trainee|becari[oa]|pr[áa]cticas|intern|internship)\b")
+
+
+def required_years(title: str, description: str | None) -> int | None:
+    """Años que exige la oferta, o None si no lo dice con claridad."""
+    text = f"{title} {description or ''}".lower()
+    found = [int(match.group(1)) for pattern in _REQUIRED for match in pattern.finditer(text)]
+    found = [years for years in found if 0 < years <= 15]
+    if found:
+        # Con cifras distintas no se adivina: lo decidirá el análisis.
+        return found[0] if len(set(found)) == 1 else None
+    name = title.lower()
+    senior, junior = bool(_SENIOR.search(name)), bool(_JUNIOR.search(name))
+    if senior == junior:
+        return None
+    return 5 if senior else 0
+
+
+def outside_experience(years: int | None, minimum: int | None, maximum: int | None) -> bool:
+    """Lo que no se sabe nunca queda fuera."""
+    if years is None or years < 0:
+        return False
+    return (minimum is not None and years < minimum) or (maximum is not None and years > maximum)

@@ -13,9 +13,9 @@ export default function Settings({ workflow, schedule, onSaved, onRefilter, onRe
   const [saving, setSaving] = useState(false), [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget), number = (name: string) => Number(form.get(name));
+    const form = new FormData(event.currentTarget), number = (name: string) => Number(form.get(name)), optional = (name: string) => (form.get(name) ? number(name) : null);
     const parsed = workflowConfigSchema.safeParse({
-      locations: list(form.get("locations")), jobspy_sites: list(form.get("jobspy_sites")), years_of_experience: number("years_of_experience"), min_salary: number("min_salary") || null,
+      locations: list(form.get("locations")), jobspy_sites: list(form.get("jobspy_sites")), years_of_experience: number("years_of_experience"), min_offer_experience: optional("min_offer_experience"), max_offer_experience: optional("max_offer_experience"), min_salary: number("min_salary") || null,
       max_jobs_per_scraper: number("max_jobs_per_scraper"), max_gemini_jobs: number("max_gemini_jobs"), schedule_time: form.get("schedule_time"), frequency_hours: number("frequency_hours"),
       use_jobspy: form.has("use_jobspy"), headless: form.has("headless"), workers: number("workers"), rate_limit_seconds: number("rate_limit_seconds"), reanalysis_limit: number("reanalysis_limit"), reanalysis_workers: number("reanalysis_workers"),
     });
@@ -23,7 +23,7 @@ export default function Settings({ workflow, schedule, onSaved, onRefilter, onRe
     setSaving(true); setMessage(null);
     try {
       const saved = await api<{ workflow: WorkflowConfig; schedule: Schedule }>("/api/profile", json("PATCH", { workflow: parsed.data, enabled: form.has("enabled") }));
-      onSaved(saved.workflow, saved.schedule); setMessage({ text: "Configuración guardada. Se usará en la próxima búsqueda.", ok: true });
+      onSaved(saved.workflow, saved.schedule); setMessage({ text: "Configuración guardada. «Mis ofertas» ya la usa y la próxima búsqueda también.", ok: true });
     } catch (e) { setMessage({ text: (e as Error).message, ok: false }); }
     setSaving(false);
   }
@@ -34,6 +34,9 @@ export default function Settings({ workflow, schedule, onSaved, onRefilter, onRe
       <h2>Qué buscar</h2>
       <label className="field"><span>Ubicaciones, separadas por comas</span><input name="locations" required defaultValue={current.locations.join(", ")} /><small>Añade «Remoto» para buscar también trabajo a distancia.</small></label>
       <div className="field-row">{Num({ name: "years_of_experience", label: "Tus años de experiencia", max: 60, help: "Si lo cambias, la IA volverá a analizar tus ofertas y gastará cuota." })}{Num({ name: "min_salary", label: "Salario mínimo anual (€)", max: 2_000_000, step: 500, help: "0 si no quieres mínimo. Cambiarlo también repite el análisis." })}</div>
+      <div className="field-row">{([["min_offer_experience", "Mínimo de años que pide la oferta"], ["max_offer_experience", "Máximo de años que pide la oferta"]] as const).map(([name, label]) =>
+        <label className="field" key={name}><span>{label}</span><input name={name} type="number" min={0} max={20} step={1} placeholder="Sin límite" defaultValue={current[name] ?? ""} /></label>)}</div>
+      <small className="muted">Déjalos vacíos si no quieres límite. Las ofertas que no dicen cuántos años piden se muestran siempre.</small>
       <h2>Cuándo buscar</h2>
       <label className="check"><input type="checkbox" name="enabled" defaultChecked={schedule?.enabled !== false} /> Buscar automáticamente</label>
       <div className="field-row"><label className="field"><span>Primera búsqueda del día (hora UTC)</span><input name="schedule_time" type="time" required defaultValue={current.schedule_time} /><small>En España, súmale 1 hora en invierno y 2 en verano.</small></label>{Num({ name: "frequency_hours", label: "Repetir cada (horas)", min: 1, max: 168 })}</div>

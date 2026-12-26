@@ -53,6 +53,8 @@ class Job(_Record):
     sync_status: str = "active"
     invalidated_at: str | None = None
     invalid_reason: str | None = None
+    last_seen_at: str | None = None
+    profile_key: str | None = None
 
 
 class JobRun(_Record):
@@ -215,7 +217,7 @@ class TenantRepository:
             "company", "location", "description", "date_posted", "status",
             "archived", "archive_reason", "content_hash", "analysis_hash",
             "analysis", "raw_data", "missing_streak", "sync_status",
-            "invalidated_at", "invalid_reason",
+            "invalidated_at", "invalid_reason", "last_seen_at", "profile_key",
         }
         raw_data = dict(payload.get("raw_data") or {})
         for key in list(payload):
@@ -247,6 +249,21 @@ class TenantRepository:
         )
         return self._one(rows, Job) or Job.model_validate(payload)
 
+    def get_confirmed_cv(self) -> dict[str, Any] | None:
+        """Contenido del CV que el usuario confirmó en «Mi CV»."""
+        rows = self._execute(self._query("base_cvs").eq("status", "confirmed").limit(1), "leer CV confirmado")
+        return (rows[0].get("content") or None) if rows else None
+
+    def update_jobs(self, job_ids: list[str], updates: dict[str, Any], *, chunk: int = 100) -> None:
+        """El mismo cambio para muchas ofertas."""
+        if "user_id" in updates:
+            raise TenantOwnershipError("user_id no se puede modificar desde el repositorio.")
+        for start in range(0, len(job_ids), chunk):
+            self._execute(
+                self.client.table("jobs").update(updates).eq("user_id", self.user_id).in_("id", job_ids[start:start + chunk]),
+                "actualizar jobs",
+            )
+
     def mark_missing(self, observed_urls: set[str], completed_sources: set[str]) -> int:
         """Record absence only for sources whose complete query succeeded."""
         if not completed_sources:
@@ -256,7 +273,7 @@ class TenantRepository:
             source_family = job.source.split("/", 1)[0]
             if source_family not in completed_sources or job.canonical_url in observed_urls:
                 continue
-            if job.sync_status == "invalidated_by_user":
+            if job.sync_status in ("invalidated_by_user", "closed"):
                 continue
             self.update_job(job.id, {
                 "missing_streak": job.missing_streak + 1,
