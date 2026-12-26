@@ -56,6 +56,19 @@ def _expand_search_roles(roles: Iterable[str]) -> list[str]:
     return expanded or ["software developer", "desarrollador de software"]
 
 
+def analyze_job(gemini: Any, cv_text: str, job: Job, settings: WorkflowConfig) -> dict[str, Any]:
+    """Puntúa la oferta y añade salario y consejos. El CV y la carta se crean bajo demanda en la web."""
+    description = job.description or job.title
+    match = gemini.match_offer(cv_text, job.title, description, settings.years_of_experience)
+    analysis = {**match.model_dump(), "details_pending": False}
+    try:
+        analysis.update(gemini.match_details(cv_text, job.title, description, match).model_dump())
+    except Exception as exc:
+        print(f"[Detalles] Se reintentará en la próxima ejecución: {type(exc).__name__}")
+        analysis["details_pending"] = True
+    return analysis
+
+
 class TenantWorker:
     def __init__(
         self,
@@ -107,20 +120,22 @@ class TenantWorker:
             for job in saved:
                 content_hash = _hash({"title": job.title, "company": job.company, "description": job.description, "url": job.canonical_url})
                 analysis_hash = settings.analysis_hash()
-                missing_documents = not (job.analysis or {}).get("cover_letter") or not (job.analysis or {}).get("custom_cv_url")
-                if not settings.force_missing_documents and job.content_hash == content_hash and job.analysis_hash == analysis_hash and job.analysis:
+                pending = bool((job.analysis or {}).get("details_pending"))
+                if not pending and not settings.force_missing_documents and job.content_hash == content_hash and job.analysis_hash == analysis_hash and job.analysis:
                     cached += 1
                     continue
                 hit = self.repo.find_cached_analysis(content_hash, analysis_hash)
-                if hit and hit.analysis:
-                    self.repo.save_analysis_cache(job.id, content_hash, analysis_hash, hit.analysis)
+                if hit and hit.analysis and not hit.analysis.get("details_pending"):
+                    self.repo.save_analysis_cache(job.id, content_hash, analysis_hash, {**(job.analysis or {}), **hit.analysis})
                     cached += 1
                     continue
                 if not self.analyzer:
                     continue
                 try:
                     result = self.analyzer(job, settings)
-                    analysis = result.model_dump() if hasattr(result, "model_dump") else dict(result)
+                    fresh = result.model_dump() if hasattr(result, "model_dump") else dict(result)
+                    # Conserva lo que generaron versiones anteriores, como cartas ya escritas.
+                    analysis = {**(job.analysis or {}), **fresh}
                     self.repo.save_analysis_cache(job.id, content_hash, analysis_hash, analysis)
                     analyzed += 1
                 except Exception as exc:
@@ -221,33 +236,6 @@ def main() -> None:
     if not cv_text.strip():
         raise SystemExit("El CV se descargó, pero no contiene texto extraíble.")
 
-    def analyze(job: Job, _settings: WorkflowConfig) -> dict[str, Any]:
-        desc = job.description or job.title
-        result = gemini.match_offer(cv_text, job.title, desc, settings.years_of_experience)
-        out = result.model_dump()
-        try:
-            custom = gemini.customize_cv_text(cv_text, job.title, desc, result, language="es")
-            out.update({"cover_letter": custom.cover_letter, "cv_summary": custom.cv_summary})
-            data = gemini.customize_cv_data(cv_text, job.title, desc, result, language="es")
-            out.update({"cv_experience_adapted": data.cv_experience_adapted, "cv_skills": data.cv_skills, "cv_projects": data.cv_projects})
-        except Exception as exc:
-            print(f"[CV] No se pudo personalizar: {exc}")
-        try:
-            prep = gemini.generate_interview_prep(cv_text, job.title, job.company, ", ".join(out.get("tech_stack", [])), desc, language="es")
-            out["interview_prep"] = prep.model_dump()
-        except Exception as exc:
-            print(f"[Entrevista] No se pudo generar: {exc}")
-        try:
-            company = gemini.research_company(job.company, job.title, desc, language="es")
-            out["company_profile"] = company.model_dump()
-        except Exception as exc:
-            print(f"[Empresa] No se pudo investigar: {exc}")
-        try:
-            projects = gemini.match_projects(cv_text, job.title, desc, language="es")
-            out["project_match"] = projects.model_dump()
-        except Exception as exc:
-            print(f"[Proyectos] No se pudo calcular: {exc}")
-        return out
     roles = ["software developer"]
     if worker_profile and worker_profile.preferences.get("roles"):
         roles = worker_profile.preferences["roles"][:4]
@@ -284,7 +272,7 @@ def main() -> None:
         client,
         user_id,
         scrapers=role_scrapers,
-        analyzer=analyze,
+        analyzer=lambda job, config: analyze_job(gemini, cv_text, job, config),
         cv_loader=load_cv,
     )
     print(worker.run(settings))

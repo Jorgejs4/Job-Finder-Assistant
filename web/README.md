@@ -22,3 +22,24 @@ http://localhost:3000/auth/callback
 ```
 
 El endpoint `POST /api/workflows` solo acepta `tenant-scrape.yml` o `tenant-reanalyze.yml` y obtiene el `user_id` de la sesión Supabase, nunca del cliente.
+
+## Estudio de CV
+
+Convierte el CV del usuario en datos revisables («Mi CV») y crea con Gemini un CV y una carta para cada oferta, editables y descargables en PDF. Los datos fijos (nombre, empresas, fechas, títulos) se copian siempre del CV confirmado; las cifras y tecnologías sin respaldo bloquean la descarga hasta resolverlas.
+
+Para ponerlo en marcha, en este orden:
+
+1. Ejecuta `migrations/002_cv_studio.sql` en el SQL Editor de Supabase.
+2. Añade en Vercel, solo para el servidor:
+
+| Variable | Uso |
+| --- | --- |
+| `GEMINI_API_KEY` | Clave principal. Usa una de un proyecto de Google con facturación si das acceso a otras personas |
+| `GEMINI_API_KEYS` | Claves de reserva, separadas por comas (opcional) |
+| `GEMINI_MODEL` | Por defecto, `gemini-3.5-flash-lite` |
+| `CV_STUDIO_ALLOWED_EMAILS` | Correos con acceso, separados por comas. Vacío: Estudio cerrado |
+| `CV_STUDIO_DAILY_LIMIT` | Operaciones con Gemini por usuario y día (50 por defecto) |
+
+3. Publica la web.
+
+Comprobaciones: `npm test`, `npx tsc --noEmit` y `npm run build`.

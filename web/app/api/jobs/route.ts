@@ -22,9 +22,13 @@ export async function GET(req: Request) {
   if (search) query = query.or(`title.ilike.%${search}%,company.ilike.%${search}%,location.ilike.%${search}%`);
   const { data, error, count } = await query;
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+  const ids = (data || []).map((j: any) => j.id);
+  // Si aún no se ha ejecutado la migración del Estudio, la lista funciona igual.
+  const documents = ids.length ? await s.from("job_documents").select("job_id").eq("user_id", user.id).in("job_id", ids) : { data: [] };
+  const withDocuments = new Set((documents.data || []).map((d: any) => d.job_id));
   const jobs = (data || []).map((j: any) => {
     const x = { ...(j.raw_data || {}), ...(j.analysis || {}) };
-    return { ...j, match_score: Number(x.match_score) || 0, salary_num: Number(String(x.salary || x.salary_min || 0).replace(/[^0-9.]/g, "")) || 0 };
+    return { ...j, has_documents: withDocuments.has(j.id), match_score: Number(x.match_score) || 0, salary_num: Number(String(x.salary || x.salary_min || x.estimated_salary || 0).replace(/[^0-9.]/g, "")) || 0 };
   });
   return NextResponse.json({ jobs, total: count || 0, offset, limit });
 }

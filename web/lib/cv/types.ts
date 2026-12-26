@@ -1,0 +1,57 @@
+import { z } from "zod";
+
+const text = z.string().trim();
+const required = text.min(1);
+const uniqueIds = (items: { id: string }[]) => new Set(items.map((item) => item.id)).size === items.length;
+const list = <T extends z.ZodType<{ id: string }>>(item: T, max: number) =>
+  z.array(item).max(max).refine(uniqueIds, "Hay identificadores repetidos");
+
+export const experienceSchema = z.object({
+  id: required, role: required.max(200), company: text.max(200), period: text.max(100),
+  bullets: z.array(text.max(1000)).max(20),
+});
+export const educationSchema = z.object({ id: required, degree: required.max(300), institution: text.max(300), year: text.max(100) });
+export const projectSchema = z.object({ id: required, name: required.max(200), description: text.max(2000) });
+export const skillGroupSchema = z.object({ category: text.max(100), items: z.array(required.max(100)).max(60) });
+
+export const baseCvSchema = z.object({
+  name: required.max(200),
+  contact: text.max(500),
+  summary: text.max(3000),
+  experience: list(experienceSchema, 30),
+  education: list(educationSchema, 30),
+  skills: z.array(skillGroupSchema).max(30),
+  projects: list(projectSchema, 30),
+});
+export const cvContentSchema = baseCvSchema;
+export const letterSchema = z.object({ paragraphs: z.array(required.max(3000)).min(1).max(12) });
+
+/** Lo que Gemini puede devolver: textos e identificadores, nunca hechos fijos. */
+export const aiCvSchema = z.object({
+  summary: z.string(),
+  experience: z.array(z.object({ id: z.string(), bullets: z.array(z.string()) })),
+  projects: z.array(z.object({ id: z.string(), description: z.string() })),
+  skills: z.array(z.string()),
+  missing_skills: z.array(z.string()),
+});
+export const aiLetterSchema = letterSchema.extend({ missing_skills: z.array(z.string()) });
+export const extractedCvSchema = z.object({
+  name: z.string(), contact: z.string(), summary: z.string(),
+  experience: z.array(z.object({ role: z.string(), company: z.string(), period: z.string(), bullets: z.array(z.string()) })),
+  education: z.array(z.object({ degree: z.string(), institution: z.string(), year: z.string() })),
+  skills: z.array(z.object({ category: z.string(), items: z.array(z.string()) })),
+  projects: z.array(z.object({ name: z.string(), description: z.string() })),
+});
+export const languageSchema = z.enum(["es", "en"]);
+export const docKindSchema = z.enum(["cv", "cover_letter"]);
+
+export type Experience = z.infer<typeof experienceSchema>;
+export type BaseCv = z.infer<typeof baseCvSchema>;
+export type CvContent = BaseCv;
+export type LetterContent = z.infer<typeof letterSchema>;
+export type AiCv = z.infer<typeof aiCvSchema>;
+export type ExtractedCv = z.infer<typeof extractedCvSchema>;
+export type Language = z.infer<typeof languageSchema>;
+export type DocKind = z.infer<typeof docKindSchema>;
+export type Origin = "gemini" | "adjust" | "edit" | "restore";
+export type Claim = { kind: "number" | "technology"; value: string; path: string; excerpt: string };
