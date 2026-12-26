@@ -9,8 +9,8 @@ La aplicación tiene dos superficies: la web de Vercel y los workers de GitHub A
 3. En `Project Settings > API` copia:
    - `Project URL` como `SUPABASE_URL`.
    - `Publishable key` o `anon key` como `SUPABASE_ANON_KEY`.
-   - `service_role` como `SUPABASE_SERVICE_ROLE_KEY`.
-4. La `service_role` omite RLS. Solo debe existir en el servidor de la web y en GitHub Actions, nunca en código del navegador.
+   - una clave secreta (`sb_secret_...`) como `SUPABASE_SERVICE_ROLE_KEY`. La antigua `service_role` (`eyJ...`) todavía sirve, pero Supabase la va a retirar.
+4. Esa clave omite RLS. Solo debe existir en el servidor de la web y en GitHub Actions, nunca en código del navegador.
 
 ## 2. Configurar el acceso con Google
 
@@ -34,7 +34,7 @@ En `Settings > Secrets and variables > Actions > New repository secret`, crea:
 | `SUPABASE_URL` | Conexión al proyecto Supabase |
 | `SUPABASE_SERVICE_ROLE_KEY` | Worker y scheduler server-side |
 | `GEMINI_API_KEY` | Análisis Gemini |
-| `GEMINI_API_KEYS` | Rotación opcional de claves Gemini, separadas por comas |
+| `GEMINI_API_KEYS` | Rotación opcional de claves Gemini, separadas por comas y sin comillas |
 
 El scheduler usa el `GITHUB_TOKEN` automático del workflow y necesita `actions: write`, ya incluido en `tenant-scheduler.yml`.
 
