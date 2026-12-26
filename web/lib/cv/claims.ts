@@ -93,7 +93,7 @@ export function containsClaim(text: string, claim: Claim): boolean {
 }
 
 export function findCvClaims(cv: CvContent, base: BaseCv, facts: string[], offerTech: string[]): Claim[] {
-  const source = [baseText(base), ...facts].join("\n");
+  const source = [baseText(base), ...Object.values(cv.labels ?? {}), ...facts].join("\n");
   const fields: [string, string][] = [
     ["summary", cv.summary],
     ...cv.experience.flatMap((e) => e.bullets.map((b, i): [string, string] => [`experience.${e.id}.bullets.${i}`, b])),
@@ -106,7 +106,7 @@ export function findCvClaims(cv: CvContent, base: BaseCv, facts: string[], offer
 }
 
 export function findLetterClaims(letter: LetterContent, base: BaseCv, facts: string[], offerTech: string[], offerText: string): Claim[] {
-  const source = [baseText(base), ...facts].join("\n");
+  const source = [baseText(base), ...Object.values(letter.labels ?? {}), ...facts].join("\n");
   return letter.paragraphs.flatMap((text, i) => [
     ...unsupportedNumbers(text, `${source}\n${offerText}`, `paragraphs.${i}`),
     ...unsupportedTech(text, source, `paragraphs.${i}`, offerTech, true),

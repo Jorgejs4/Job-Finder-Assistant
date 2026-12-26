@@ -84,7 +84,7 @@ export function removeClaim(content: Content, claim: Claim): Content {
   if ("paragraphs" in content) {
     const paragraphs = content.paragraphs
       .map((p, i) => (i === Number(id) ? withoutSentence(p, claim) : p)).filter(Boolean);
-    return paragraphs.length ? { paragraphs } : content;
+    return paragraphs.length ? { ...content, paragraphs } : content;
   }
   if (section === "summary") return { ...content, summary: withoutSentence(content.summary, claim) };
   if (section === "projects") return {

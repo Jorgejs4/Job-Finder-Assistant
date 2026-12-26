@@ -1,5 +1,6 @@
 import { InvalidAiResponse, StudioError } from "./errors";
-import type { AiCv, BaseCv, CvContent, ExtractedCv } from "./types";
+import { localize, pruneLabels, translated } from "./translate";
+import type { AiCv, BaseCv, CvContent, ExtractedCv, Labels } from "./types";
 
 const norm = (value: string) => value.trim().toLocaleLowerCase("es");
 const clean = (values: string[]) => values.map((v) => v.trim()).filter(Boolean);
@@ -15,15 +16,18 @@ function byId<T extends { id: string }>(items: T[], known: { id: string }[]): Ma
  * Une los textos de Gemini con los hechos fijos, que siempre salen del CV base.
  * Al ajustar se parte de `current`: lo que el usuario quitó no vuelve, y Gemini puede omitir proyectos.
  */
-export function assembleCv(ai: AiCv, base: BaseCv, current?: CvContent): { content: CvContent; missingSkills: string[] } {
+export function assembleCv(ai: AiCv, base: BaseCv, current?: CvContent, labels: Labels = {}): { content: CvContent; missingSkills: string[] } {
   const from = current ?? base;
   const experience = byId(ai.experience, base.experience);
   const projects = byId(ai.projects, base.projects);
-  const owned = new Set(base.skills.flatMap((s) => s.items.map(norm)));
-  const rank = new Map(ai.skills.map((skill, i) => [norm(skill), i]));
-  const order = (skill: string) => rank.get(norm(skill)) ?? Number.MAX_SAFE_INTEGER;
+  // Una habilidad y su traducción son la misma.
+  const originals = new Map(Object.entries(labels).map(([source, text]) => [norm(text), norm(source)]));
+  const key = (skill: string) => originals.get(norm(skill)) ?? norm(skill);
+  const owned = new Set(base.skills.flatMap((s) => s.items.map(key)));
+  const rank = new Map(ai.skills.map((skill, i) => [key(skill), i]));
+  const order = (skill: string) => rank.get(key(skill)) ?? Number.MAX_SAFE_INTEGER;
   const missing = new Map(
-    clean([...ai.skills, ...ai.missing_skills]).filter((s) => !owned.has(norm(s))).map((s) => [norm(s), s]),
+    clean([...ai.skills, ...ai.missing_skills]).filter((s) => !owned.has(key(s))).map((s) => [norm(s), s]),
   );
   const chosen = ai.projects.map((p) => p.id).filter((id) => from.projects.some((p) => p.id === id));
   const omitted = from.projects.map((p) => p.id).filter((id) => !projects.has(id));
@@ -47,14 +51,17 @@ export function assembleCv(ai: AiCv, base: BaseCv, current?: CvContent): { conte
   };
 }
 
-/** Una edición puede cambiar textos, ordenar o quitar elementos, pero no alterar hechos ni añadirlos. */
-export function lockFixedFacts(edited: CvContent, base: BaseCv): CvContent {
+/** Una edición puede cambiar textos, ordenar o quitar elementos, pero no alterar hechos ni añadirlos. Los hechos salen traducidos si hay `labels`. */
+export function lockFixedFacts(edited: CvContent, original: BaseCv): CvContent {
+  const labels = pruneLabels(edited.labels, original);
+  const base = localize(original, labels);
   const find = <T extends { id: string }>(items: T[], id: string): T => {
     const found = items.find((item) => item.id === id);
     if (!found) throw new StudioError("Ese apartado no está en tu CV. Añádelo primero en «Mi CV».", 400, "unknown_item");
     return found;
   };
-  const owned = new Map(base.skills.flatMap((s) => s.items.map((item) => [norm(item), item])));
+  const owned = new Map([original, base].flatMap((cv) =>
+    cv.skills.flatMap((s, g) => s.items.map((item, i): [string, string] => [norm(item), base.skills[g].items[i]]))));
   return {
     name: base.name,
     contact: base.contact,
@@ -62,9 +69,10 @@ export function lockFixedFacts(edited: CvContent, base: BaseCv): CvContent {
     experience: edited.experience.map((e) => ({ ...find(base.experience, e.id), bullets: clean(e.bullets) })),
     education: edited.education.map((e) => ({ ...find(base.education, e.id) })),
     skills: edited.skills
-      .map((s) => ({ category: s.category, items: s.items.flatMap((item) => owned.get(norm(item)) ?? []) }))
+      .map((s) => ({ category: translated(s.category, labels), items: s.items.flatMap((item) => owned.get(norm(item)) ?? []) }))
       .filter((s) => s.items.length),
     projects: edited.projects.map((p) => ({ ...find(base.projects, p.id), description: p.description })),
+    ...(Object.keys(labels).length ? { labels } : {}),
   };
 }
 

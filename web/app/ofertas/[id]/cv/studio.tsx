@@ -171,7 +171,7 @@ function CvCompare({ base, cv, edit, notes, flagged }: CompareProps & { cv: CvCo
 
 function LetterCompare({ base, letter, edit, notes, flagged }: CompareProps & { letter: LetterContent; edit: (letter: LetterContent) => void }) {
   return <Row title="Carta" left={<><p>{base.summary}</p>{base.experience.map((e) => <div key={e.id}><b>{e.role} · {e.company}</b><ul>{e.bullets.map((b, i) => <li key={i}>{b}</li>)}</ul></div>)}</>}>
-    {letter.paragraphs.map((p, i) => <div key={i}><TextArea hideLabel label={`Párrafo ${i + 1}`} value={p} invalid={flagged(`paragraphs.${i}`)} onChange={(v) => edit({ paragraphs: letter.paragraphs.map((x, j) => (j === i ? v : x)) })} />{notes(`paragraphs.${i}`)}
-      {letter.paragraphs.length > 1 && <button type="button" className="link-button" onClick={() => edit({ paragraphs: letter.paragraphs.filter((_, j) => j !== i) })}>Quitar párrafo</button>}</div>)}
+    {letter.paragraphs.map((p, i) => <div key={i}><TextArea hideLabel label={`Párrafo ${i + 1}`} value={p} invalid={flagged(`paragraphs.${i}`)} onChange={(v) => edit({ ...letter, paragraphs: letter.paragraphs.map((x, j) => (j === i ? v : x)) })} />{notes(`paragraphs.${i}`)}
+      {letter.paragraphs.length > 1 && <button type="button" className="link-button" onClick={() => edit({ ...letter, paragraphs: letter.paragraphs.filter((_, j) => j !== i) })}>Quitar párrafo</button>}</div>)}
   </Row>;
 }
