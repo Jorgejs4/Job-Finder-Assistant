@@ -1,24 +1,50 @@
 "use client";
-import { useEffect, useState } from "react";
-import Shell, { isTab, tabLabels as labels, type Tab } from "./shell";
-type Job={id:string;title:string;company:string;location?:string;description?:string;canonical_url?:string;analysis:any;match_score:number;salary_num:number;has_documents?:boolean;status?:string;archived?:boolean};
-const jobTabs:Tab[]=["active","unanalyzed","archived"];
-export default function Dashboard({email,initialTab}:{email:string;initialTab?:string}){const[tab,setTab]=useState<Tab>(isTab(initialTab)?initialTab:"active"),[jobs,setJobs]=useState<Job[]>([]),[total,setTotal]=useState(0),[offset,setOffset]=useState(0),[selected,setSelected]=useState<Job|null>(null),[search,setSearch]=useState(""),[message,setMessage]=useState(""),[loading,setLoading]=useState(false);async function load(more=false){setLoading(true);const o=more?offset:0,p=new URLSearchParams({limit:"20",offset:String(o),archived:String(tab==="archived"),unanalyzed:String(tab==="unanalyzed"),search});const r=await fetch(`/api/jobs?${p}`),d=await r.json();setLoading(false);if(!r.ok){setMessage(d.error||"Error al cargar");return}setJobs(more?[...jobs,...d.jobs]:d.jobs);setTotal(d.total);setOffset(o+d.jobs.length)}useEffect(()=>{if(jobTabs.includes(tab))load()},[tab]);async function workflow(name:string){const r=await fetch("/api/workflows",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({workflow:name})});setMessage(r.ok?"Proceso iniciado correctamente":(await r.json()).error||"No se pudo iniciar")};async function update(id:string,b:any){await fetch(`/api/jobs/${id}`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify(b)});setSelected(null);load()}return <Shell email={email} active={tab} onTab={setTab}><header className="topbar"><div><p className="eyebrow">JOBFINDER</p><h1>{labels[tab]}</h1></div>{tab==="unanalyzed"&&<button className="button primary" onClick={()=>workflow("tenant-reanalyze.yml")}>Reanalizar ofertas</button>}{tab==="archived"&&<button className="button secondary" onClick={()=>workflow("refilter.yml")}>Refiltrar por ubicación</button>}</header>{message&&<p className="notice">{message}</p>}{jobTabs.includes(tab)&&<><div className="toolbar"><input value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>e.key==="Enter"&&load()} placeholder="Buscar título, empresa o ubicación"/><button className="button primary" onClick={()=>load()}>Buscar</button></div><div className="metrics"><div><span>Total</span><b>{total}</b></div><div><span>Mostrando</span><b>{jobs.length}</b></div></div>{loading&&<div className="placeholder">Cargando ofertas...</div>}<div className="job-list">{jobs.map(j=><article className="job-card" key={j.id} onClick={()=>setSelected(j)}><div><div className="source">{j.company}</div><h2>{j.title}</h2><p className="company">{j.location||"Sin ubicación"} · {j.status||"Nuevo"}</p><p className="description">{j.description?.slice(0,220)||"Sin descripción"}</p></div><span className="pill">{j.match_score||0}% · {j.salary_num?`${j.salary_num.toLocaleString()}€`:"Sin salario"}</span></article>)}</div>{jobs.length<total&&<button className="button secondary load-more" onClick={()=>load(true)}>Mostrar más</button>}</>}{tab==="runs"&&<Runs/>}{tab==="stats"&&<Stats/>}{tab==="settings"&&<Settings setMessage={setMessage}/>}{selected&&<Details job={selected}close={()=>setSelected(null)}update={update}/>}</Shell>}
-function Runs(){const[d,setD]=useState<any>();useEffect(()=>{fetch("/api/runs").then(r=>r.json()).then(setD)},[]);if(!d)return <div className="placeholder">Cargando...</div>;const rs=d.runs||[],max=Math.max(...rs.map((r:any)=>Number(r.stats?.new_jobs??r.stats?.added??r.stats?.found??0)),1);return <div className="visual-panel"><h2>Ofertas nuevas por ejecución</h2><div className="execution-chart">{rs.slice(0,24).reverse().map((r:any)=><div className="chart-column" key={r.id}><b>{Number(r.stats?.new_jobs??r.stats?.added??r.stats?.found??0)}</b><div className={`chart-bar ${r.status}`} style={{height:`${Math.max(8,Number(r.stats?.new_jobs??r.stats?.added??r.stats?.found??0)/max*190)}px`}}/><small>{new Date(r.started_at).toLocaleDateString("es-ES")}</small></div>)}</div></div>}
-function Stats(){const[d,setD]=useState<any>();useEffect(()=>{fetch("/api/stats").then(r=>r.json()).then(setD)},[]);if(!d)return <div className="placeholder">Cargando...</div>;return <div className="visual-panel"><h2>Estadísticas</h2><div className="metrics"><div><span>Ofertas</span><b>{d.total}</b></div><div><span>Activas</span><b>{d.active}</b></div><div><span>Salario medio</span><b>{d.average_salary||"-"} €</b></div></div><p>{d.skill_gap_summary}</p></div>}
-function Settings({setMessage}:{setMessage:(s:string)=>void}){const[w,setW]=useState<any>({locations:[],years_of_experience:0});useEffect(()=>{fetch("/api/profile").then(r=>r.json()).then(d=>setW(d.profile?.preferences?.workflow||{}))},[]);return <form className="visual-panel settings" onSubmit={async e=>{e.preventDefault();const f=e.currentTarget as any;const r=await fetch("/api/profile",{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({preferences:{workflow:{...w,locations:f.locations.value.split(",").map((x:string)=>x.trim()).filter(Boolean),years_of_experience:Number(f.years.value)}}})});setMessage(r.ok?"Configuración guardada":"No se pudo guardar")}}><h2>Configuración</h2><label>Ubicaciones<input name="locations" defaultValue={(w.locations||[]).join(", ")} /></label><label>Años de experiencia<input name="years" type="number" defaultValue={w.years_of_experience||0}/></label><button className="button primary">Guardar</button></form>}
-function Details({job,close,update}:{job:Job;close:()=>void;update:(id:string,b:any)=>void}){
-  const a=job.analysis||{},tech:string[]=Array.isArray(a.tech_stack)?a.tech_stack:[];
-  return <div className="modal-backdrop" onClick={close}><div className="modal" role="dialog" aria-modal="true" aria-label={job.title} onClick={e=>e.stopPropagation()}>
-    <button className="close" aria-label="Cerrar" onClick={close}>×</button>
-    <h2>{job.title}</h2><p>{job.company} · {job.location||"Sin ubicación"}</p>
-    <div className="modal-actions">
-      <a className="button primary" href={`/ofertas/${job.id}/cv`}>{job.has_documents?"Abrir CV":"Crear CV"}</a>
-      {job.canonical_url&&<a className="button secondary" href={job.canonical_url} target="_blank" rel="noreferrer">Ver oferta</a>}
-      <select aria-label="Estado" value={job.status||"Nuevo"} onChange={e=>update(job.id,{status:e.target.value})}>{["Nuevo","Interesante","Aplicado","Entrevista","Descartado"].map(x=><option key={x}>{x}</option>)}</select>
-      <button className="button secondary" onClick={()=>update(job.id,{archived:!job.archived,archive_reason:job.archived?null:"manual"})}>{job.archived?"Desarchivar":"Archivar"}</button>
-    </div>
-    {job.match_score>0&&<div className="detail-block"><h3>Encaje: {job.match_score}%</h3>{job.salary_num>0&&<p>Salario: {job.salary_num.toLocaleString("es-ES")} €{a.salary_is_estimate?" (estimado)":""}</p>}{tech.length>0&&<div className="chips">{tech.map(t=><span className="pill" key={t}>{t}</span>)}</div>}</div>}
-    {a.tailored_advice&&<div className="detail-block"><h3>Consejos para esta oferta</h3><p>{a.tailored_advice}</p></div>}
-    <div className="detail-block"><h3>Descripción</h3><p>{job.description||"Sin descripción"}</p></div>
-  </div></div>}
+import { useState } from "react";
+import { api, json } from "../lib/api";
+import Board from "./panel/board";
+import { plural, usePanel } from "./panel/data";
+import Offers from "./panel/offers";
+import Runs from "./panel/runs";
+import Settings from "./panel/settings";
+import Stats from "./panel/stats";
+import Shell, { isTab, tabLabels, type Tab } from "./shell";
+
+type Refilter = { archived: number; restored: number; reasons: { name: string; count: number }[] };
+
+export default function Dashboard({ email, initialTab }: { email: string; initialTab?: string }) {
+  const [tab, setTab] = useState<Tab>(isTab(initialTab) ? initialTab : "active");
+  const [message, setMessage] = useState(""), [busy, setBusy] = useState(false), [plan, setPlan] = useState<Refilter | null>(null);
+  const { jobs, panel, setPanel, loading, error, setError, reload, update } = usePanel();
+
+  function open(next: Tab) { setTab(next); setMessage(""); setError(""); setPlan(null); window.history.replaceState(null, "", next === "active" ? "/" : `/?tab=${next}`); }
+  async function run<T>(task: () => Promise<T>, done: (result: T) => void) {
+    setBusy(true); setMessage(""); setError("");
+    try { done(await task()); } catch (e) { setError((e as Error).message); }
+    setBusy(false);
+  }
+  const launch = (action: "search" | "reanalyze") => run(() => api("/api/workflows", json("POST", { action })), () =>
+    setMessage(action === "search" ? "Búsqueda iniciada. Las ofertas nuevas irán apareciendo cuando recargues esta página." : "Análisis iniciado. Recarga la página en unos minutos para ver los resultados."));
+  const refilter = (apply: boolean) => run(() => api<Refilter>("/api/jobs/refilter", json("POST", { apply })), (result) => {
+    if (!apply && result.archived + result.restored > 0) { setPlan(result); return; }
+    setPlan(null);
+    setMessage(apply ? `Listo: ${plural(result.archived, "oferta archivada", "ofertas archivadas")} y ${plural(result.restored, "recuperada", "recuperadas")}.` : "Tus ofertas ya cumplen los filtros. No hay nada que cambiar.");
+    if (apply) void reload();
+  });
+
+  const shared = { jobs, loading, applications: panel?.applications || {}, update };
+  const pending = !panel && <div className="placeholder">{error ? "No se ha podido cargar." : "Cargando…"}</div>;
+  return <Shell email={email} active={tab} onTab={open}>
+    <header className="topbar"><h1>{tabLabels[tab]}</h1>{tab === "unanalyzed" && <button className="button primary" disabled={busy} onClick={() => launch("reanalyze")}>Analizar ofertas</button>}</header>
+    {error && <p className="error" role="alert">{error} {!panel && <button className="link-button" onClick={() => void reload()}>Reintentar</button>}</p>}
+    {message && <p className="notice" role="status">{message}</p>}
+    {plan && <div className="warning-box" role="alertdialog" aria-label="Confirmar filtrado"><strong>Se archivarán {plural(plan.archived, "oferta", "ofertas")} y se recuperarán {plan.restored.toLocaleString("es-ES")}.</strong>
+      {plan.reasons.length > 0 && <ul>{plan.reasons.map(({ name, count }) => <li key={name}>{name}: {count.toLocaleString("es-ES")}</li>)}</ul>}
+      <p>No se toca lo que archivaste a mano ni tus candidaturas. Puedes desarchivar cualquiera después.</p>
+      <div className="actions"><button className="button primary" disabled={busy} onClick={() => refilter(true)}>{busy ? "Aplicando…" : "Aplicar filtro"}</button><button className="button secondary" disabled={busy} onClick={() => setPlan(null)}>Cancelar</button></div></div>}
+    {(tab === "active" || tab === "unanalyzed" || tab === "archived") && <Offers key={tab} view={tab} {...shared} />}
+    {tab === "applications" && <Board {...shared} goToOffers={() => open("active")} />}
+    {tab === "stats" && <Stats jobs={jobs} skills={panel?.skills ?? null} loading={loading} />}
+    {tab === "runs" && (pending || <Runs runs={panel!.runs} schedule={panel!.schedule} busy={busy} onSearch={() => launch("search")} />)}
+    {tab === "settings" && (pending || <Settings workflow={panel!.workflow} schedule={panel!.schedule} busy={busy} onSaved={(workflow, schedule) => setPanel((p) => p && { ...p, workflow, schedule })} onRefilter={() => refilter(false)} onReanalyze={() => launch("reanalyze")} />)}
+  </Shell>;
+}

@@ -229,7 +229,7 @@ def main() -> None:
     if not profile_cv_path:
         raise SystemExit(
             "El perfil existe pero no tiene cv_path. Comprueba que GitHub Actions "
-            "usa el mismo SUPABASE_URL que Streamlit y que el CV se guardó en la cuenta actual."
+            "usa el mismo SUPABASE_URL que la web y que el CV se guardó en la cuenta actual."
         )
     print(f"[CV] Perfil encontrado; descargando CV configurado ({PurePosixPath(str(profile_cv_path)).suffix.lower()})")
     cv_text = load_cv(str(profile_cv_path))

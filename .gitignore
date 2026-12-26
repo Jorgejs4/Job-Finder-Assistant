@@ -48,12 +48,12 @@ results/*
 !results/data.json
 !results/feedback.json
 
-# Streamlit
-.streamlit/
-
 # Next.js frontend
 web/node_modules/
 web/.next/
 web/.env.local
 
 web/*.tsbuildinfo
+
+# Secretos locales del antiguo panel
+.streamlit/

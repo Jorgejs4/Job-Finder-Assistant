@@ -4,7 +4,7 @@ La base multiusuario usa Supabase como fuente principal. Ejecuta `migrations/001
 
 ## Variables
 
-Configura en el entorno del servidor o en `st.secrets`:
+Configura en el entorno del servidor:
 
 ```text
 SUPABASE_URL=https://<project>.supabase.co
@@ -16,28 +16,9 @@ SUPABASE_SERVICE_ROLE_KEY=<server-only-secret>
 
 El dashboard permite configurar por usuario las ubicaciones, salario, experiencia, fuentes, límites de ofertas, workers Gemini, modo headless, frecuencia y límites de reanálisis. Esos valores se validan con `WorkflowConfig`, se guardan en `user_profiles.preferences` y se envían al workflow como JSON validado.
 
-## Google OIDC en Streamlit
+## Sesiones y RLS
 
-Registra una aplicación web en Google Cloud y añade el callback de Streamlit en los URI autorizados. En `.streamlit/secrets.toml` usa:
-
-```toml
-[auth]
-redirect_uri = "https://<tu-app>.streamlit.app/oauth2callback"
-cookie_secret = "<secreto-largo-aleatorio>"
-client_id = "<google-client-id>"
-client_secret = "<google-client-secret>"
-server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
-```
-
-También se aceptan variables `STREAMLIT_AUTH_REDIRECT_URI`, `STREAMLIT_AUTH_COOKIE_SECRET`, `STREAMLIT_AUTH_CLIENT_ID`, `STREAMLIT_AUTH_CLIENT_SECRET` y `STREAMLIT_AUTH_SERVER_METADATA_URL` para detección/configuración externa. La app llama a `st.login("google")`, `st.user` y `st.logout()` mediante `utils.auth`.
-
-## Relación OIDC y RLS
-
-El OIDC nativo de Streamlit identifica al usuario en la sesión de Streamlit, pero no crea automáticamente una sesión JWT de Supabase. Para consultas directas desde browser, establece una sesión de Supabase Auth y usa el cliente anon, de forma que `auth.uid()` aplique RLS. Para procesos de servidor, usa el service-role únicamente dentro de backend y crea `TenantRepository(client, user_id)` con el identificador interno UUID de Supabase; el repositorio vuelve a filtrar cada operación por `user_id`.
-
-Si se mantiene solo Google OIDC sin enlazarlo a un usuario de Supabase, el fallback debe mostrarse como "autenticación configurada pero persistencia Supabase no enlazada" y no se debe inventar un UUID a partir del `sub` de Google.
-
-El pipeline heredado todavía puede generar archivos localmente para compatibilidad con datos históricos, pero los workflows ya no los añaden al repositorio ni a sus artifacts. La conexión del pipeline a `CVStorage` y la migración de URLs históricas son pasos posteriores y requieren un `auth.users.id` por usuario.
+La web usa Supabase Auth con Google, así que `auth.uid()` aplica RLS en cada consulta. Los procesos de servidor usan la service-role y crean `TenantRepository(client, user_id)` con el UUID de `auth.users`; el repositorio vuelve a filtrar cada operación por `user_id`.
 
 ## CVs privados
 
@@ -47,20 +28,7 @@ La migración crea el bucket privado `cv-files`. `utils.cv_storage.CVStorage` ge
 
 Activa el workflow `.github/workflows/tenant-scheduler.yml` y configura los secretos `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, `GEMINI_API_KEYS` y `GITHUB_TOKEN`. El scheduler consulta `workflow_schedules` cada 15 minutos y reclama usuarios con `FOR UPDATE SKIP LOCKED`. El dashboard puede iniciar scraping o reanálisis bajo demanda mediante los workflows tenant.
 
-## Ejemplo de uso
-
-```python
-from utils.auth import current_user
-from utils.cv_storage import CVStorage
-from utils.supabase_client import create_server_client
-from utils.tenant_repository import TenantRepository
-
-user = current_user()
-if user is not None:
-    # user.user_id debe estar enlazado a auth.users.id antes de persistir.
-    repository = TenantRepository(create_server_client(), user.user_id)
-    storage = CVStorage(repository.client)
-```
+## Tests
 
 Los tests `tests/test_multitenant.py` usan dobles en memoria y no hacen llamadas de red ni escriben datos reales.
 

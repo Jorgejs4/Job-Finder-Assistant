@@ -1,6 +1,6 @@
 # Job Finder Assistant Web
 
-Frontend Next.js para Vercel. La aplicación Streamlit y los workers Python se mantienen en la raíz del repositorio durante la migración.
+Web de Job Finder Assistant (Next.js en Vercel). El buscador en Python está en la raíz del repositorio.
 
 ## Desarrollo
 
@@ -21,7 +21,11 @@ https://TU_DOMINIO/auth/callback
 http://localhost:3000/auth/callback
 ```
 
-El endpoint `POST /api/workflows` solo acepta `tenant-scrape.yml` o `tenant-reanalyze.yml` y obtiene el `user_id` de la sesión Supabase, nunca del cliente.
+`POST /api/workflows` solo acepta las acciones `search` y `reanalyze`; el usuario y la configuración salen de la sesión y de la base de datos, nunca del navegador.
+
+## Panel
+
+`app/panel/` descarga un resumen de todas las ofertas y filtra en el navegador. La lógica y sus pruebas están en `lib/jobs/`. Las reglas de archivado de `lib/jobs/archive-rules.ts` son las de `config.py`: si cambias unas, cambia las otras. Las fechas de cada candidatura se guardan en `user_profiles.preferences.applications`.
 
 ## Estudio de CV
 

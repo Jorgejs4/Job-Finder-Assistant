@@ -30,12 +30,6 @@ def dispatch_workflow(
         raise WorkflowDispatchError("user_id no válido")
     settings = WorkflowConfig.from_mapping(config)
     token = os.getenv("GITHUB_TOKEN", "").strip()
-    if not token:
-        try:
-            import streamlit as st
-            token = str(st.secrets.get("GITHUB_TOKEN", "") or "").strip()
-        except Exception:
-            token = ""
     repo = (repository or os.getenv("GITHUB_REPO", "")).strip()
     if not token:
         raise WorkflowDispatchError("GITHUB_TOKEN solo está disponible en el servidor y es obligatorio")
