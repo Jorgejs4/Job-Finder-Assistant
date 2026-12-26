@@ -37,6 +37,7 @@ Para ponerlo en marcha, en este orden:
 | `GEMINI_API_KEY` | Clave principal. Usa una de un proyecto de Google con facturación si das acceso a otras personas |
 | `GEMINI_API_KEYS` | Claves de reserva, separadas por comas (opcional) |
 | `GEMINI_MODEL` | Por defecto, `gemini-3.5-flash-lite` |
+| `GEMINI_FALLBACK_MODEL` | Modelo de reserva si el principal está saturado. Por defecto, `gemini-3.1-flash-lite` |
 | `CV_STUDIO_ALLOWED_EMAILS` | Correos con acceso, separados por comas. Vacío: Estudio cerrado |
 | `CV_STUDIO_DAILY_LIMIT` | Operaciones con Gemini por usuario y día (50 por defecto) |
 
