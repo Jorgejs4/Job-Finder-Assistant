@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "app/api/scheduler/route.ts": {
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    }
+  },
+  "schedules": {
+    "tenant-scheduler": {
+      "schedule": "*/15 * * * *",
+      "function": "api/scheduler"
+    }
+  }
+}
