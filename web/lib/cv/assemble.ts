@@ -63,12 +63,17 @@ export function lockFixedFacts(edited: CvContent, base: BaseCv): CvContent {
   };
 }
 
+const newId = () => globalThis.crypto.randomUUID();
+
+/** Da identificadores a un CV recién leído y descarta apartados vacíos. */
 export function withIds(cv: ExtractedCv): BaseCv {
   return {
     ...cv,
-    experience: cv.experience.map((e, i) => ({ id: `e${i + 1}`, ...e, bullets: clean(e.bullets) })),
-    education: cv.education.map((e, i) => ({ id: `d${i + 1}`, ...e })),
+    experience: cv.experience.filter((e) => e.role.trim() || e.company.trim())
+      .map((e) => ({ id: newId(), ...e, role: e.role.trim() || e.company, bullets: clean(e.bullets) })),
+    education: cv.education.filter((e) => e.degree.trim() || e.institution.trim())
+      .map((e) => ({ id: newId(), ...e, degree: e.degree.trim() || e.institution })),
     skills: cv.skills.map((s) => ({ ...s, items: clean(s.items) })).filter((s) => s.items.length),
-    projects: cv.projects.map((p, i) => ({ id: `p${i + 1}`, ...p })),
+    projects: cv.projects.filter((p) => p.name.trim()).map((p) => ({ id: newId(), ...p })),
   };
 }
