@@ -34,6 +34,7 @@ export const aiCvSchema = z.object({
   skills: z.array(z.string()),
   missing_skills: z.array(z.string()),
 });
+export const aiLetterSchema = letterSchema.extend({ missing_skills: z.array(z.string()) });
 export const extractedCvSchema = z.object({
   name: z.string(), contact: z.string(), summary: z.string(),
   experience: z.array(z.object({ role: z.string(), company: z.string(), period: z.string(), bullets: z.array(z.string()) })),

@@ -78,4 +78,10 @@ describe("removeClaim", () => {
     expect(removeClaim({ paragraphs: ["Un 30%.", "Hola."] }, claim("paragraphs.0", "30%"))).toEqual({ paragraphs: ["Hola."] });
     expect(removeClaim({ paragraphs: ["Un 30%."] }, claim("paragraphs.0", "30%"))).toEqual({ paragraphs: ["Un 30%."] });
   });
+  it("ignora mayúsculas y no confunde cifras contenidas en otras", () => {
+    const tech = { kind: "technology" as const, value: "Docker", path: "summary", excerpt: "" };
+    expect((removeClaim({ ...sampleBase, summary: "Uso docker. Hola." }, tech) as CvContent).summary).toBe("Hola.");
+    const cv = { ...sampleBase, summary: "Trabajo desde 2022 con Python. Lideré 2 equipos." };
+    expect((removeClaim(cv, claim("summary", "2")) as CvContent).summary).toBe("Trabajo desde 2022 con Python.");
+  });
 });

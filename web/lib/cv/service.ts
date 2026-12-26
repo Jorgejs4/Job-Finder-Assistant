@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { withAiQuota } from "./access";
-import { assembleCv, lockFixedFacts } from "./assemble";
-import { findCvClaims, findLetterClaims } from "./claims";
+import { assembleCv, dropMissing, lockFixedFacts } from "./assemble";
+import { baseText, findCvClaims, findLetterClaims, mentions } from "./claims";
 import { StudioError } from "./errors";
 import type { Generate } from "./gemini";
 import { adjustPrompt, cvPrompt, letterPrompt, type OfferInput } from "./prompts";
 import type { BaseRow, DocRow, Fact, StudioJob, StudioRepo } from "./repository";
 import {
-  aiCvSchema, cvContentSchema, docKindSchema, languageSchema, letterSchema,
+  aiCvSchema, aiLetterSchema, cvContentSchema, docKindSchema, languageSchema, letterSchema,
   type Claim, type CvContent, type DocKind, type LetterContent, type Origin,
 } from "./types";
 
@@ -36,11 +36,8 @@ const values = (base: BaseRow) => base.confirmed_facts.map((f) => f.value);
 /** Lleva una versión al CV base vigente. Es `null` si usa apartados que ya no existen. */
 function rebase(doc: Pick<DocRow, "kind" | "content">, base: BaseRow): CvContent | LetterContent | null {
   if (doc.kind === "cover_letter") return doc.content;
-  try {
-    return lockFixedFacts(doc.content as CvContent, base.content);
-  } catch {
-    return null;
-  }
+  const kept = dropMissing(doc.content as CvContent, base.content);
+  return kept && lockFixedFacts(kept, base.content);
 }
 
 function claimsFor(doc: Pick<DocRow, "kind" | "content" | "missing_skills" | "offer_text">, base: BaseRow, job: StudioJob): Claim[] {
@@ -105,10 +102,18 @@ export async function runAction(repo: StudioRepo, generate: Generate, jobId: str
     });
     return refresh(row, base, job);
   };
-  const write = (operation: string, prompt: string) => withAiQuota(repo, operation, limit, async () =>
-    kind === "cv"
-      ? assembleCv(await generate(prompt, aiCvSchema), base.content)
-      : { content: await generate(prompt, letterSchema), missingSkills: [] as string[] });
+  const write = (operation: string, prompt: string, current?: CvContent | LetterContent) => withAiQuota(repo, operation, limit, async () => {
+    // Una respuesta que olvide una carencia ya detectada no debe apagar su aviso.
+    const known = [...(current ? latest?.missing_skills ?? [] : []), ...(kind === "cover_letter" ? allDocs.find((d) => d.kind === "cv")?.missing_skills ?? [] : [])];
+    const missing = (found: string[]) => [...new Set([...found.map((s) => s.trim()), ...known])]
+      .filter((skill) => skill && mentions(baseText(base.content), skill) < 0);
+    if (kind === "cv") {
+      const { content, missingSkills } = assembleCv(await generate(prompt, aiCvSchema), base.content, current as CvContent | undefined);
+      return { content, missingSkills: missing(missingSkills) };
+    }
+    const { paragraphs, missing_skills } = await generate(prompt, aiLetterSchema);
+    return { content: { paragraphs }, missingSkills: missing(missing_skills) };
+  });
   const offerInput = (offer: string, language: OfferInput["language"]): OfferInput => ({
     base: base.content, language, offer, title: job.title, company: job.company,
     facts: base.confirmed_facts.map((f) => (f.context ? `${f.value} (contexto: ${f.context})` : f.value)),
@@ -137,16 +142,17 @@ export async function runAction(repo: StudioRepo, generate: Generate, jobId: str
   if (action.action === "edit") {
     const edited = (kind === "cv" ? cvContentSchema : letterSchema).safeParse(action.content);
     if (!edited.success) throw badRequest();
-    const content = kind === "cv" ? lockFixedFacts(edited.data as CvContent, base.content) : edited.data;
+    const content = rebase({ kind, content: edited.data }, base);
+    if (!content) throw outdated();
     return save(content, "edit", { ...latest, parent_id: latest.id, instruction: undefined });
   }
 
   const { content, missingSkills } = await write("adjust", adjustPrompt({
     ...offerInput(latest.offer_text, latest.language), kind: kind as DocKind, current, instruction: action.instruction,
-  }));
+  }), current);
   return save(content, "adjust", {
     ...latest, parent_id: latest.id, instruction: action.instruction,
-    missing_skills: kind === "cv" ? missingSkills : latest.missing_skills,
+    missing_skills: missingSkills,
   });
 }
 

@@ -71,6 +71,12 @@ drop policy if exists ai_usage_select on public.ai_usage;
 create policy ai_usage_select on public.ai_usage
 for select to authenticated using (user_id = auth.uid());
 
+-- Supabase ya no concede permisos por defecto a las tablas nuevas.
+revoke all on public.base_cvs, public.job_documents, public.ai_usage from anon, authenticated;
+grant select, insert, update, delete on public.base_cvs to authenticated;
+grant select, insert on public.job_documents to authenticated;
+grant select on public.ai_usage to authenticated;
+
 -- Hace vigente un borrador, archiva el anterior y conserva sus hechos confirmados.
 create or replace function public.confirm_base_cv(p_id uuid)
 returns public.base_cvs

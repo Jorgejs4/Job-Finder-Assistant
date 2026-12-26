@@ -35,7 +35,7 @@ describe("generar", () => {
   it("reutiliza el texto pegado en la carta", async () => {
     repo.jobs[0].description = "corta";
     await gen({ offerText: OFFER });
-    generate.mockResolvedValue({ paragraphs: ["Hola"] });
+    generate.mockResolvedValue({ paragraphs: ["Hola"], missing_skills: [] });
     const letter = await run({ action: "generate", kind: "cover_letter", language: "es" });
     expect(letter.offer_text).toBe(OFFER.trim());
   });
@@ -101,11 +101,63 @@ describe("avisos y descarga", () => {
   });
   it("pide regenerar si el CV base ya no tiene esos apartados", async () => {
     const doc = await gen();
-    repo.bases[0].content.experience[0].id = "otro";
+    for (const list of [repo.bases[0].content.experience, repo.bases[0].content.education, repo.bases[0].content.projects]) list.forEach((x) => { x.id = `otro-${x.id}`; });
     expect((await getStudio(repo, "j1")).versions[0].outdated).toBe(true);
     await expect(loadPrintable(repo, doc.id)).rejects.toMatchObject({ code: "outdated" });
     await expect(run({ action: "edit", kind: "cv", parentId: doc.id, content: doc.content })).rejects.toMatchObject({ code: "outdated" });
     generate.mockResolvedValue({ ...ai, experience: [] });
     await expect(gen()).resolves.toMatchObject({ version: 2 });
+  });
+});
+
+describe("fallos de la revisión", () => {
+  it("ajustar respeta lo que el usuario quitó", async () => {
+    const first = await gen();
+    const content = structuredClone(first.content) as CvContent;
+    content.experience = content.experience.filter((e) => e.id === "e1");
+    content.projects = [];
+    content.skills = content.skills.filter((s) => s.category === "Backend");
+    const edited = await run({ action: "edit", kind: "cv", parentId: first.id, content });
+    generate.mockResolvedValue({ ...ai, experience: [], projects: [{ id: "p1", description: "Vuelve" }] });
+    const doc = (await run({ action: "adjust", kind: "cv", parentId: edited.id, instruction: "Más corto" })).content as CvContent;
+    expect(doc.experience.map((e) => [e.id, e.bullets])).toEqual([["e1", ["APIs en Python"]]]);
+    expect(doc.projects).toEqual([]);
+    expect(doc.skills.map((s) => s.category)).toEqual(["Backend"]);
+  });
+  it("ajustar puede quitar un proyecto", async () => {
+    const first = await gen();
+    expect((first.content as CvContent).projects).toHaveLength(1);
+    const doc = await run({ action: "adjust", kind: "cv", parentId: first.id, instruction: "Quita Tienda" });
+    expect((doc.content as CvContent).projects).toEqual([]);
+  });
+  it("comprueba la carta aunque la oferta no esté analizada", async () => {
+    repo.jobs[0].tech = [];
+    generate.mockResolvedValue({ paragraphs: ["Tengo experiencia con Kubernetes."], missing_skills: ["Kubernetes"] });
+    const doc = await run({ action: "generate", kind: "cover_letter", language: "es" });
+    expect(doc.claims.map((c) => c.value)).toEqual(["Kubernetes"]);
+  });
+  it("la carta aprovecha lo que ya detectó el CV y lo conserva al ajustar", async () => {
+    repo.jobs[0].tech = [];
+    await gen();
+    generate.mockResolvedValue({ paragraphs: ["Domino Kubernetes."], missing_skills: [] });
+    const letter = await run({ action: "generate", kind: "cover_letter", language: "es" });
+    expect(letter.claims).toHaveLength(1);
+    expect((await run({ action: "adjust", kind: "cover_letter", parentId: letter.id, instruction: "x" })).claims).toHaveLength(1);
+  });
+  it("borrar un proyecto del CV base no inutiliza las versiones", async () => {
+    const doc = await gen();
+    repo.bases[0].content.projects = [];
+    const version = (await getStudio(repo, "j1")).versions[0];
+    expect(version.outdated).toBe(false);
+    expect((version.content as CvContent).projects).toEqual([]);
+    await expect(loadPrintable(repo, doc.id)).resolves.toBeTruthy();
+    await expect(run({ action: "edit", kind: "cv", parentId: doc.id, content: doc.content })).resolves.toMatchObject({ version: 2 });
+  });
+  it("ajustar no apaga los avisos de tecnologías que faltan", async () => {
+    repo.jobs[0].tech = [];
+    const first = await gen();
+    generate.mockResolvedValue({ ...ai, summary: "Domino Kubernetes", missing_skills: [] });
+    const doc = await run({ action: "adjust", kind: "cv", parentId: first.id, instruction: "Añade Kubernetes" });
+    expect(doc.claims.map((c) => c.value)).toEqual(["Kubernetes"]);
   });
 });

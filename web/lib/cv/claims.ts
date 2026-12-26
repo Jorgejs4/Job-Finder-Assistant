@@ -3,7 +3,17 @@ import type { BaseCv, Claim, CvContent, LetterContent } from "./types";
 // Miles ("1.000", "1 000") o número simple con decimales, y unidad opcional.
 // Los dígitos pegados a una letra anterior (OAuth2, S3) son nombres, no cifras.
 const NUMBER = /(?<![\p{L}\d_.,])(\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+(?!\d)|\d+(?:[.,]\d+)?)(\s*%|\s+por ciento(?!\p{L})|\s+percent(?!\p{L})|[kKmM](?![\p{L}\d]))?/gu;
-const GAP = /\b(no (?:tengo|cuento|he|domino|conozco|dispongo)|sin experiencia|aprender|aprendiendo|formarme|don't have|do not have|haven't|have not|no experience|learn|learning)\b/i;
+// Frases que admiten una carencia. Solo valen para lo que se nombra después, en la misma parte de la frase.
+const GAP = new RegExp([
+  String.raw`\b(?:no (?:tengo|cuento con|dispongo de)|sin)\s+(?:\p{L}+\s+){0,2}?(?:experiencia|conocimientos?)\b`,
+  String.raw`\bno (?:domino|conozco|he (?:trabajado|usado|utilizado))\b(?! solo)`,
+  String.raw`\b(?:quiero|quisiera|me gustaría|deseo|espero) (?:aprender|formarme)\b`,
+  String.raw`\b(?:don['’]t|do not) have\b(?!\s+(?:only|just|any doubt|doubts?)\b)`,
+  String.raw`\b(?:haven['’]t|have not) (?:used|worked)\b`,
+  String.raw`\b(?:no|without) (?:\p{L}+ )?experience\b`,
+  String.raw`\b(?:want|like|eager|keen|hope) to learn\b`,
+].join("|"), "iu");
+const CLAUSE = /[.!?;:,]\s+|\s(?:y|e|and|pero|but|aunque|although|sino)\s/giu;
 
 type Found = { key: string; value: string; index: number };
 
@@ -53,13 +63,33 @@ export function unsupportedNumbers(text: string, source: string, path: string): 
   });
 }
 
+/** Posición de la primera mención que no va precedida de una carencia declarada. */
+function assertedMention(text: string, tech: string): number {
+  let from = 0;
+  for (;;) {
+    const found = mentions(text.slice(from), tech);
+    if (found < 0) return -1;
+    const index = from + found;
+    const before = text.slice(0, index);
+    const start = [...before.matchAll(CLAUSE)].reduce((_, m) => m.index + m[0].length, 0);
+    if (!GAP.test(before.slice(start))) return index;
+    from = index + tech.trim().length;
+  }
+}
+
 function unsupportedTech(text: string, source: string, path: string, offerTech: string[], allowGaps: boolean): Claim[] {
-  const scope = allowGaps ? text.split(/(?<=[.!?])\s+/).filter((s) => !GAP.test(s)).join(" ") : text;
   return [...new Set(offerTech.map((t) => t.trim()).filter(Boolean))].flatMap((tech) => {
-    const index = mentions(scope, tech);
+    const index = allowGaps ? assertedMention(text, tech) : mentions(text, tech);
     if (index < 0 || mentions(source, tech) >= 0) return [];
-    return [{ kind: "technology" as const, value: tech, path, excerpt: excerpt(scope, index) }];
+    return [{ kind: "technology" as const, value: tech, path, excerpt: excerpt(text, index) }];
   });
+}
+
+/** Si el texto contiene el dato de un aviso, con el mismo criterio con que se detectó. */
+export function containsClaim(text: string, claim: Claim): boolean {
+  if (claim.kind === "technology") return mentions(text, claim.value) >= 0;
+  const key = numbersIn(claim.value)[0]?.key;
+  return numbersIn(text).some((n) => n.key === key);
 }
 
 export function findCvClaims(cv: CvContent, base: BaseCv, facts: string[], offerTech: string[]): Claim[] {

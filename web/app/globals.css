@@ -30,3 +30,4 @@ a.nav,a.button{text-decoration:none;display:inline-block}.nav{font-size:inherit}
 @media(max-width:750px){.compare-head{display:none}.compare-row,.field-row{grid-template-columns:1fr}.compare-row{padding:16px}.original{border-left:3px solid #e2e8f0;padding-left:10px;margin-bottom:8px}.nav{font-size:10px;overflow-wrap:anywhere}}
 .job-card .pill{align-self:start}.compare-row .link-button+.link-button{margin-left:12px}
 @media(max-width:750px){.sidebar .nav{padding-inline:2px}}
+.old-text{white-space:pre-wrap;margin-top:12px}.cv-panel summary{cursor:pointer;font-weight:600}

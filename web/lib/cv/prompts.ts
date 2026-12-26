@@ -37,7 +37,8 @@ const cvTask = (language: Language) => `Escribe en ${languageName(language)}.
 
 const letterTask = (language: Language) => `Escribe una carta de presentación en ${languageName(language)}, de 3 o 4 párrafos y entre 150 y 250 palabras.
 Tono profesional y cercano, sin frases hechas. Conecta experiencias reales del CV con lo que pide la oferta.
-Devuelve solo los párrafos en "paragraphs", sin fecha, saludo final ni firma.`;
+Devuelve los párrafos en "paragraphs", sin fecha, saludo final ni firma.
+En "missing_skills" pon las tecnologías que pide la oferta y no están en el CV.`;
 
 export function cvPrompt(input: OfferInput): string {
   return `Adapta el CV de un candidato a una oferta de empleo.\n${RULES}\n\n${cvTask(input.language)}\n\n${context(input)}`;
@@ -52,7 +53,7 @@ export function adjustPrompt(input: OfferInput & { kind: DocKind; current: CvCon
 Si la petición exige inventar hechos, aplica solo la parte posible.
 ${RULES}
 
-${input.kind === "cv" ? cvTask(input.language) : letterTask(input.language)}
+${input.kind === "cv" ? `${cvTask(input.language)}\nEn projects incluye solo los de <documento_actual>, salvo los que se pida quitar. No recuperes apartados que ya no estén.` : letterTask(input.language)}
 
 ${block("documento_actual", input.current)}
 ${block("peticion", input.instruction)}

@@ -11,8 +11,12 @@ function byId<T extends { id: string }>(items: T[], known: { id: string }[]): Ma
   return map;
 }
 
-/** Une los textos de Gemini con los hechos fijos, que siempre salen del CV base. */
-export function assembleCv(ai: AiCv, base: BaseCv): { content: CvContent; missingSkills: string[] } {
+/**
+ * Une los textos de Gemini con los hechos fijos, que siempre salen del CV base.
+ * Al ajustar se parte de `current`: lo que el usuario quitó no vuelve, y Gemini puede omitir proyectos.
+ */
+export function assembleCv(ai: AiCv, base: BaseCv, current?: CvContent): { content: CvContent; missingSkills: string[] } {
+  const from = current ?? base;
   const experience = byId(ai.experience, base.experience);
   const projects = byId(ai.projects, base.projects);
   const owned = new Set(base.skills.flatMap((s) => s.items.map(norm)));
@@ -21,20 +25,21 @@ export function assembleCv(ai: AiCv, base: BaseCv): { content: CvContent; missin
   const missing = new Map(
     clean([...ai.skills, ...ai.missing_skills]).filter((s) => !owned.has(norm(s))).map((s) => [norm(s), s]),
   );
-  const chosen = ai.projects.map((p) => p.id);
-  const projectOrder = [...chosen, ...base.projects.map((p) => p.id).filter((id) => !projects.has(id))];
+  const chosen = ai.projects.map((p) => p.id).filter((id) => from.projects.some((p) => p.id === id));
+  const omitted = from.projects.map((p) => p.id).filter((id) => !projects.has(id));
+  const projectOrder = current ? chosen : [...chosen, ...omitted];
 
   return {
     content: {
-      ...structuredClone(base),
-      summary: ai.summary.trim() || base.summary,
-      experience: base.experience.map((e) => {
+      ...structuredClone(from),
+      summary: ai.summary.trim() || from.summary,
+      experience: from.experience.map((e) => {
         const bullets = clean(experience.get(e.id)?.bullets ?? []);
         return { ...e, bullets: bullets.length ? bullets : [...e.bullets] };
       }),
-      skills: base.skills.map((s) => ({ ...s, items: [...s.items].sort((a, b) => order(a) - order(b)) })),
+      skills: from.skills.map((s) => ({ ...s, items: [...s.items].sort((a, b) => order(a) - order(b)) })),
       projects: projectOrder.map((id) => {
-        const original = base.projects.find((p) => p.id === id)!;
+        const original = from.projects.find((p) => p.id === id)!;
         return { ...original, description: projects.get(id)?.description.trim() || original.description };
       }),
     },
@@ -61,6 +66,19 @@ export function lockFixedFacts(edited: CvContent, base: BaseCv): CvContent {
       .filter((s) => s.items.length),
     projects: edited.projects.map((p) => ({ ...find(base.projects, p.id), description: p.description })),
   };
+}
+
+/** Descarta los apartados que ya no están en el CV base. Es `null` si no queda ninguno: es otro CV. */
+export function dropMissing(content: CvContent, base: BaseCv): CvContent | null {
+  const keep = <T extends { id: string }>(items: T[], known: { id: string }[]) => items.filter((i) => known.some((k) => k.id === i.id));
+  const count = (cv: CvContent) => cv.experience.length + cv.education.length + cv.projects.length;
+  const kept = {
+    ...content,
+    experience: keep(content.experience, base.experience),
+    education: keep(content.education, base.education),
+    projects: keep(content.projects, base.projects),
+  };
+  return count(content) && !count(kept) ? null : kept;
 }
 
 const newId = () => globalThis.crypto.randomUUID();

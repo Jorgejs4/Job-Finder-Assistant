@@ -29,6 +29,8 @@ beforeAll(async () => {
     grant usage on schema auth, public to anon, authenticated;
     alter default privileges in schema public grant all on tables to anon, authenticated;`);
   await db.exec(sql("001_multitenant.sql").replace("create extension if not exists pgcrypto;", ""));
+  // Las tablas nuevas de Supabase ya no reciben permisos por defecto: la migración debe concederlos.
+  await db.exec("alter default privileges in schema public revoke all on tables from anon, authenticated;");
   await db.exec(sql("002_cv_studio.sql"));
   await db.exec(sql("002_cv_studio.sql"));
   await db.exec(`insert into auth.users values ('${A}'), ('${B}');
@@ -58,8 +60,8 @@ describe("002_cv_studio", () => {
     const add = () => as(A, "insert into job_documents(job_id, kind, version, language, content, origin, base_cv_id) values ($1,'cv',1,'es','{}','gemini',$2)", [JOB, baseId]);
     await add();
     await expect(add()).rejects.toMatchObject({ code: "23505" });
-    await as(A, "update job_documents set version = 9");
-    await as(A, "delete from job_documents");
+    await expect(as(A, "update job_documents set version = 9")).rejects.toMatchObject({ code: "42501" });
+    await expect(as(A, "delete from job_documents")).rejects.toMatchObject({ code: "42501" });
     expect((await as(A, "select version from job_documents"))[0].version).toBe(1);
   });
   it("respeta el límite diario y no deja borrar el uso", async () => {
@@ -67,7 +69,7 @@ describe("002_cv_studio", () => {
     const first = await reserve();
     expect(first).toBeTruthy();
     await reserve();
-    await as(A, "delete from ai_usage");
+    await expect(as(A, "delete from ai_usage")).rejects.toMatchObject({ code: "42501" });
     expect(await reserve()).toBeNull();
     await as(B, "select finish_ai_usage($1, 'x')", [first]);
     expect((await as(A, "select outcome from ai_usage where id = $1", [first]))[0].outcome).toBe("pending");

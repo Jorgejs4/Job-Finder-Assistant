@@ -115,10 +115,13 @@ export default function Studio({ email, jobId }: { email: string; jobId: string 
         {i === 0 ? <span className="muted">Actual</span> : <button className="link-button" disabled={!!busy || v.outdated} onClick={() => restore(v.id)}>Recuperar</button>}</li>)}</ul>}
       {!doc && <div className="placeholder"><h2>{kind === "cv" ? "Un CV para esta oferta" : "Una carta para esta oferta"}</h2><p>Gemini usará solo lo que hay en tu CV. Podrás editarlo todo antes de descargarlo.</p></div>}
       {doc?.outdated && <p className="error" role="alert">Tu CV base ha cambiado y esta versión usa apartados que ya no existen. Genera el documento de nuevo.</p>}
+      {doc?.outdated && <details className="cv-panel"><summary>Ver el texto anterior</summary><p className="old-text">{plainText(doc.content)}</p></details>}
       {doc && !doc.outdated && <>
         <p id="download-hint" className={claims.length ? "warning-box" : "muted"} role="status">{claims.length
           ? `${claims.length === 1 ? "Hay 1 dato" : `Hay ${claims.length} datos`} sin respaldo en tu CV. Quítalos o confirma que son reales para descargar.`
-          : doc.dirty ? "Guarda la versión para poder descargarla." : "Todas las cifras y tecnologías comprobadas están en tu CV. Lee el texto antes de enviarlo."}</p>
+          : doc.dirty ? "Guarda la versión para poder descargarla." : data.job.tech.length || doc.missing_skills.length
+            ? "Todas las cifras y tecnologías comprobadas están en tu CV. Lee el texto antes de enviarlo."
+            : "Las cifras están en tu CV. No conocemos las tecnologías que pide la oferta: comprueba las que se mencionen."}</p>
         {doc.missing_skills.length > 0 && <div className="missing"><span>La oferta lo pide y no está en tu CV:</span>{doc.missing_skills.map((m) => <span className="pill" key={m}>{m}</span>)}</div>}
         <fieldset className="compare" disabled={!!busy}>
           <div className="compare-head"><span>Tu CV</span><span>Para esta oferta</span></div>
@@ -132,6 +135,12 @@ export default function Studio({ email, jobId }: { email: string; jobId: string 
     </>}
   </Shell>;
 }
+
+const plainText = (content: CvContent | LetterContent) => ("paragraphs" in content ? content.paragraphs : [
+  content.summary,
+  ...content.experience.map((e) => [`${e.role} · ${e.company}`, ...e.bullets.map((b) => `- ${b}`)].join("\n")),
+  ...content.projects.map((p) => `${p.name}: ${p.description}`),
+]).join("\n\n");
 
 type CompareProps = { base: BaseCv; notes: (path: string) => ReactNode; flagged: (path: string) => boolean };
 const Row = ({ title, left, children }: { title: string; left: ReactNode; children: ReactNode }) =>

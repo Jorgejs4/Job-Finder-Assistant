@@ -61,3 +61,19 @@ describe("carta", () => {
     expect(run("Domino Kubernetes.")).toEqual(["Kubernetes"]);
   });
 });
+
+describe("carencias declaradas en la carta", () => {
+  const check = (text: string) => findLetterClaims({ paragraphs: [text] }, sampleBase, [], ["Kubernetes", "TensorFlow"], "").map((c) => c.value);
+  it.each([
+    "I built machine learning pipelines with Kubernetes.",
+    "Domino Kubernetes en producción y me encanta aprender.",
+    "No tengo experiencia con Go y domino Kubernetes.",
+    "No tengo dudas de que Kubernetes es lo mío.",
+  ])("avisa: %s", (text) => expect(check(text)).toEqual(["Kubernetes"]));
+  it.each([
+    "I don’t have experience with Kubernetes.", "I don't have Kubernetes experience.",
+    "Aunque no he trabajado con Kubernetes, aprendo rápido.", "Me gustaría aprender Kubernetes.",
+  ])("no avisa: %s", (text) => expect(check(text)).toEqual([]));
+  it("avisa si la misma tecnología se afirma después", () =>
+    expect(check("No tengo experiencia con Kubernetes. Lideré Kubernetes en Acme.")).toEqual(["Kubernetes"]));
+});

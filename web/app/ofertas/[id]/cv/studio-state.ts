@@ -1,4 +1,4 @@
-import { findCvClaims, findLetterClaims } from "../../../../lib/cv/claims";
+import { containsClaim, findCvClaims, findLetterClaims } from "../../../../lib/cv/claims";
 import type { StudioData, StudioVersion } from "../../../../lib/cv/service";
 import type { Claim, CvContent, DocKind, LetterContent } from "../../../../lib/cv/types";
 
@@ -75,25 +75,25 @@ export async function afterSaving(state: StudioState, save: () => Promise<string
   await next(doc.dirty ? await save() : doc.id);
 }
 
-const withoutSentence = (text: string, value: string) =>
-  text.split(/(?<=[.!?])\s+/).filter((sentence) => !sentence.includes(value)).join(" ");
+const withoutSentence = (text: string, claim: Claim) =>
+  text.split(/(?<=[.!?])\s+/).filter((sentence) => !containsClaim(sentence, claim)).join(" ");
 
 /** Elimina la frase que contiene el dato sin respaldo. */
 export function removeClaim(content: Content, claim: Claim): Content {
   const [section, id, , index] = claim.path.split(".");
   if ("paragraphs" in content) {
     const paragraphs = content.paragraphs
-      .map((p, i) => (i === Number(id) ? withoutSentence(p, claim.value) : p)).filter(Boolean);
+      .map((p, i) => (i === Number(id) ? withoutSentence(p, claim) : p)).filter(Boolean);
     return paragraphs.length ? { paragraphs } : content;
   }
-  if (section === "summary") return { ...content, summary: withoutSentence(content.summary, claim.value) };
+  if (section === "summary") return { ...content, summary: withoutSentence(content.summary, claim) };
   if (section === "projects") return {
-    ...content, projects: content.projects.map((p) => (p.id === id ? { ...p, description: withoutSentence(p.description, claim.value) } : p)),
+    ...content, projects: content.projects.map((p) => (p.id === id ? { ...p, description: withoutSentence(p.description, claim) } : p)),
   };
   return {
     ...content,
     experience: content.experience.map((e) => (e.id === id
-      ? { ...e, bullets: e.bullets.map((b, i) => (i === Number(index) ? withoutSentence(b, claim.value) : b)).filter(Boolean) }
+      ? { ...e, bullets: e.bullets.map((b, i) => (i === Number(index) ? withoutSentence(b, claim) : b)).filter(Boolean) }
       : e)),
   };
 }
