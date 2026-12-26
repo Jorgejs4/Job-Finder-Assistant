@@ -43,10 +43,8 @@ build/
 # macOS archivos del sistema
 .DS_Store
 
-# Resultados de ejecuciones (generados automáticamente)
+# Datos personales: resultados, CV y cartas. No subir nunca
 results/*
-!results/data.json
-!results/feedback.json
 
 # Next.js frontend
 web/node_modules/
