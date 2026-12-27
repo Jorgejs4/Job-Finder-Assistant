@@ -32,7 +32,3 @@ python -m pytest tests -q --ignore=tests/test_scrapers.py
 
 cd web && npm test && npx tsc --noEmit && npm run build
 ```
-
-## Herramientas antiguas
-
-`main.py`, `analyze_pending.py`, `refilter.py` y el resto de scripts de la raíz pertenecen a la primera versión, que guardaba los datos en `results/data.json`. No los usa ni la web ni el buscador.

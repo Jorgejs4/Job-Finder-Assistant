@@ -2,31 +2,24 @@
 """
 Tests automatizados para todos los scrapers.
 Detecta cuándo un scraper se rompe (cambios en HTML, bloqueos, APIs caídas).
-Se puede ejecutar en GitHub Actions en cada push o como cron job.
+Consulta los portales de verdad: ejecútalo a mano con `python tests/test_scrapers.py`.
 """
 import os
 import sys
-import json
 import time
 import traceback
 from datetime import datetime
 from pathlib import Path
 
-os.environ.setdefault("DESIRED_LOCATIONS", "Remoto")
-os.environ.setdefault("MOCK_GEMINI", "true")
-os.environ.setdefault("GEMINI_API_KEY", "test-key-not-real")
-os.environ.setdefault("GEMINI_API_KEYS", "test-key-not-real")
 # El test valida JobSpy a través de Indeed sin lanzar una búsqueda por cada
 # una de sus fuentes configuradas en producción.
 os.environ.setdefault("JOBSPY_SITES", "indeed")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import config
-config.load_preferences()
 
 TEST_QUERY = "developer"
-TEST_LOCATIONS = config.DESIRED_LOCATIONS
+TEST_LOCATIONS = ["Remoto"]
 
 results = {}
 errors = []
@@ -135,23 +128,6 @@ def main():
         if status == "FAILED":
             extra = f" — {r.get('error', '')}"
         print(f"  {icon} {name:25s} | {found:3d} ofertas | {elapsed:5.1f}s{extra}")
-
-    report_path = Path(__file__).resolve().parent.parent / "results" / "test_report.json"
-    report_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(report_path, "w", encoding="utf-8") as f:
-        json.dump({
-            "timestamp": datetime.now().isoformat(),
-            "query": TEST_QUERY,
-            "locations": TEST_LOCATIONS,
-            "summary": {
-                "ok": ok_count,
-                "empty": empty_count,
-                "failed": failed_count,
-                "total_jobs": total_jobs,
-            },
-            "results": results,
-        }, f, ensure_ascii=False, indent=2)
-    print(f"\n[Report] Guardado en {report_path}")
 
     if failed_count > 0:
         print(f"\n⚠ {failed_count} scraper(s) FALLARON")
