@@ -7,7 +7,8 @@ import { PARTS } from "../../lib/jobs/paging";
 import { isStale, toCheck, type Range } from "../../lib/jobs/query";
 import type { Job, Status } from "../../lib/jobs/types";
 
-export type Application = { since?: string | null; interview_at?: string | null };
+export type Application = { since?: string | null; interview_at?: string | null; followed_at?: string | null };
+export type Patch = { status?: Status; archived?: boolean; interview_at?: string | null; followed?: true };
 export type Run = { id: string; status: string; started_at: string; finished_at: string | null; stats: { found?: number; cached?: number; analyzed?: number } | null; errors: unknown[] | null };
 export type Schedule = { next_run_at: string; enabled: boolean } | null;
 export type Panel = { workflow: Record<string, unknown>; applications: Record<string, Application>; schedule: Schedule; runs: Run[]; skills: string[] | null };
@@ -31,16 +32,19 @@ export function usePanel() {
   useEffect(() => { void reload(); }, [reload]);
 
   /** Aplica el cambio al momento y lo deshace si el servidor lo rechaza. */
-  const update = useCallback(async (job: Job, patch: { status?: Status; archived?: boolean; interview_at?: string | null }) => {
-    const { interview_at, ...fields } = patch;
+  const update = useCallback(async (job: Job, patch: Patch) => {
+    const { interview_at, followed, ...fields } = patch;
     const next = { ...job, ...fields, ...(patch.archived !== undefined && { archiveReason: patch.archived ? "Archivado manualmente" : "" }) };
     const swap = (value: Job) => setJobs((all) => all.map((item) => (item.id === job.id ? value : item)));
+    const note = (entry: Application) => setPanel((p) => p && { ...p, applications: { ...p.applications, [job.id]: { ...p.applications[job.id], ...entry } } });
+    let before: string | null = null;
+    if (followed) setPanel((p) => { before = p?.applications[job.id]?.followed_at ?? null; return p && { ...p, applications: { ...p.applications, [job.id]: { ...p.applications[job.id], followed_at: new Date().toISOString() } } }; });
     setError(""); swap(next);
     try {
       const { application } = await api<{ application?: Application }>(`/api/jobs/${job.id}`, json("PATCH", patch));
-      if (application) setPanel((p) => p && { ...p, applications: { ...p.applications, [job.id]: { ...p.applications[job.id], ...application } } });
+      if (application) note(application);
       return true;
-    } catch (e) { swap(job); setError((e as Error).message); return false; }
+    } catch (e) { swap(job); if (followed) note({ followed_at: before }); setError((e as Error).message); return false; }
   }, []);
 
   const workflow = panel?.workflow;

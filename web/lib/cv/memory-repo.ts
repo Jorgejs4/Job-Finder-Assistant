@@ -1,11 +1,13 @@
 import type { BaseRow, DocRow, NewDoc, StudioJob, StudioRepo } from "./repository";
 import { StudioError } from "./errors";
+import type { InterviewPrep } from "./types";
 
 /** Repositorio en memoria para las pruebas. */
 export class MemoryRepo implements StudioRepo {
   bases: BaseRow[] = [];
   docs: DocRow[] = [];
   jobs: StudioJob[] = [];
+  analyses = new Map<string, Record<string, unknown>>();
   files = new Map<string, Uint8Array>();
   usage: string[] = [];
   outcomes: string[] = [];
@@ -29,6 +31,7 @@ export class MemoryRepo implements StudioRepo {
   async updateBase(id: string, patch: Partial<BaseRow>) { Object.assign(this.bases.find((b) => b.id === id)!, patch); }
   async getProfileCvPath() { return this.profilePath; }
   async getJob(id: string) { return this.jobs.find((j) => j.id === id) ?? null; }
+  async saveInterview(jobId: string, prep: InterviewPrep) { this.analyses.set(jobId, { ...this.analyses.get(jobId), interview_prep: prep }); }
   async listDocs(jobId: string) { return structuredClone(this.docs.filter((d) => d.job_id === jobId).sort((a, b) => b.version - a.version)); }
   async getDoc(id: string) { return structuredClone(this.docs.find((d) => d.id === id) ?? null); }
   async insertDoc(doc: NewDoc) {

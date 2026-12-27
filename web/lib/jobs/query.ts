@@ -1,5 +1,5 @@
 import { CHECKED_SOURCES, FRESH_DAYS, RECHECK_MS } from "./availability";
-import type { Job } from "./types";
+import type { Job, Status } from "./types";
 
 export type Sort = "score" | "recent" | "salary";
 export type Filters = { search: string; mode: string; source: string; status: string; minScore: number; minSalary: number; sort: Sort };
@@ -89,3 +89,11 @@ export function toCsv(jobs: Job[]): string {
 
 export const REMINDER_DAYS = 5;
 export const daysSince = (iso: string | undefined, now = Date.now()) => (iso ? Math.max(0, Math.floor((now - Date.parse(iso)) / 86_400_000)) : null);
+
+/** Días esperando respuesta: desde que aplicaste o desde la última vez que les escribiste. Solo en «Aplicado». */
+export function waitingDays(status: Status, application?: { since?: string | null; followed_at?: string | null }, now = Date.now()): number | null {
+  if (status !== "Aplicado") return null;
+  const dates = [application?.since, application?.followed_at].filter((date): date is string => !!date);
+  return dates.length ? Math.min(...dates.map((date) => daysSince(date, now)!)) : null;
+}
+export const isDue = (days: number | null) => days !== null && days >= REMINDER_DAYS;

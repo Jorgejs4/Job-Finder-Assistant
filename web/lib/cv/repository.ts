@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { StudioError } from "./errors";
-import type { BaseCv, Claim, CvContent, DocKind, Language, LetterContent, Origin } from "./types";
+import type { BaseCv, Claim, CvContent, DocKind, InterviewPrep, Language, LetterContent, Origin } from "./types";
 
 export type Fact = { value: string; context: string };
 export type BaseRow = {
@@ -22,6 +22,8 @@ export interface StudioRepo {
   updateBase(id: string, patch: Partial<Pick<BaseRow, "confirmed_facts" | "photo_path">>): Promise<void>;
   getProfileCvPath(): Promise<string | null>;
   getJob(id: string): Promise<StudioJob | null>;
+  /** Guarda las preguntas con el análisis de la oferta, sin tocar el resto. */
+  saveInterview(jobId: string, prep: InterviewPrep): Promise<void>;
   /** De la versión más reciente a la más antigua. */
   listDocs(jobId: string): Promise<DocRow[]>;
   getDoc(id: string): Promise<DocRow | null>;
@@ -88,6 +90,13 @@ export class SupabaseRepo implements StudioRepo {
     if (!data) return null;
     const tech = Array.isArray(data.analysis?.tech_stack) ? data.analysis.tech_stack.map(String) : [];
     return { id: data.id, title: data.title, company: data.company, description: data.description ?? "", tech };
+  }
+  async saveInterview(jobId: string, prep: InterviewPrep) {
+    const { data, error } = await this.db.from("jobs").select("analysis").eq("user_id", this.userId).eq("id", jobId).maybeSingle();
+    check(error, "leer análisis");
+    if (!data) throw new StudioError("No se encontró la oferta.", 404, "not_found");
+    const { error: failed } = await this.db.from("jobs").update({ analysis: { ...data.analysis, interview_prep: prep } }).eq("user_id", this.userId).eq("id", jobId);
+    check(failed, "guardar entrevista");
   }
   async listDocs(jobId: string) {
     const { data, error } = await this.db.from("job_documents").select(DOC).eq("user_id", this.userId).eq("job_id", jobId).order("version", { ascending: false });

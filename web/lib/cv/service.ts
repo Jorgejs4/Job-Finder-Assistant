@@ -61,23 +61,29 @@ function refresh(doc: DocRow, base: BaseRow, job: StudioJob): StudioVersion {
   return { ...current, claims: claimsFor(current, base, job), outdated: false, untranslated };
 }
 
-async function requireJob(repo: StudioRepo, jobId: string) {
+export async function requireJob(repo: StudioRepo, jobId: string) {
   const job = await repo.getJob(jobId);
   if (!job) throw new StudioError("No se encontró la oferta.", 404, "not_found");
   return job;
 }
 
-async function requireBase(repo: StudioRepo) {
+export async function requireBase(repo: StudioRepo) {
   const base = await repo.getBase("confirmed");
   if (!base) throw new StudioError("Confirma primero tu CV en «Mi CV».", 409, "base_cv_required");
   return base;
 }
 
-function offerTextFor(job: StudioJob, docs: DocRow[], pasted?: string) {
+export function offerTextFor(job: StudioJob, docs: DocRow[], pasted?: string) {
   if (pasted) return pasted;
   if (job.description.trim().length >= MIN_OFFER_TEXT) return job.description.trim();
   return [...docs].sort((a, b) => b.created_at.localeCompare(a.created_at)).find((d) => d.offer_text)?.offer_text ?? job.description.trim();
 }
+
+/** Lo que Gemini sabe de ti y de la oferta. */
+export const offerData = (base: BaseRow, job: StudioJob, offer: string) => ({
+  base: base.content, offer, title: job.title, company: job.company,
+  facts: base.confirmed_facts.map((f) => (f.context ? `${f.value} (contexto: ${f.context})` : f.value)),
+});
 
 export async function getStudio(repo: StudioRepo, jobId: string): Promise<StudioData> {
   const job = await requireJob(repo, jobId);
@@ -132,10 +138,7 @@ export async function runAction(repo: StudioRepo, generate: Generate, jobId: str
     const [{ paragraphs, missing_skills }, labels] = await Promise.all([generate(prompt, aiLetterSchema), fixed]);
     return { content: { paragraphs, ...(Object.keys(labels).length ? { labels } : {}) }, missingSkills: missing(missing_skills, labels) };
   });
-  const offerInput = (offer: string, language: OfferInput["language"]): OfferInput => ({
-    base: base.content, language, offer, title: job.title, company: job.company,
-    facts: base.confirmed_facts.map((f) => (f.context ? `${f.value} (contexto: ${f.context})` : f.value)),
-  });
+  const offerInput = (offer: string, language: OfferInput["language"]): OfferInput => ({ ...offerData(base, job, offer), language });
 
   if (action.action === "generate") {
     const offer = offerTextFor(job, allDocs, action.offerText);

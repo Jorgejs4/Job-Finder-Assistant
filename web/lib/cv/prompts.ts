@@ -14,7 +14,7 @@ const block = (tag: string, value: unknown) =>
   `<${tag}>\n${(typeof value === "string" ? value : JSON.stringify(value)).replace(/</g, "‹")}\n</${tag}>`;
 const languageName = (language: Language) => (language === "es" ? "español de España" : "inglés");
 
-const context = (i: OfferInput) => [
+const context = (i: Omit<OfferInput, "language">) => [
   block("cv", i.base),
   block("hechos_confirmados", i.facts),
   block("puesto", `${i.title} — ${i.company}`),
@@ -58,6 +58,20 @@ export function cvPrompt(input: OfferInput): string {
 
 export function letterPrompt(input: OfferInput): string {
   return `${letterTask(input.language)}\n${RULES}\n\n${context(input)}`;
+}
+
+export function interviewPrompt(input: Omit<OfferInput, "language">): string {
+  return `Prepara a un candidato para la entrevista de una oferta de empleo.
+${RULES}
+
+Escribe en español de España; si la oferta está en otro idioma, escribe las preguntas y las respuestas en el idioma de la oferta.
+- technical_questions: de 5 a 8 preguntas técnicas probables para este puesto.
+- behavioral_questions: de 3 a 5 preguntas sobre su forma de trabajar, con la respuesta ordenada en situación, tarea, acción y resultado.
+- key_topics: de 3 a 5 temas que repasar.
+- preparation_tips: de 3 a 5 consejos concretos.
+Cada respuesta sugerida va en primera persona y solo usa hechos de <cv> y <hechos_confirmados>. Si la oferta pide algo que el CV no tiene, la respuesta debe decir con honestidad cómo afrontar esa carencia.
+
+${context(input)}`;
 }
 
 export function adjustPrompt(input: OfferInput & { kind: DocKind; current: CvContent | LetterContent; instruction: string }): string {

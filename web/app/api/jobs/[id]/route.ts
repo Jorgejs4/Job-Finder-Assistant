@@ -1,4 +1,5 @@
-import { isStatus } from "../../../../lib/jobs/types";
+import { applicationEntry } from "../../../../lib/jobs/follow-up";
+import { isStatus, type Status } from "../../../../lib/jobs/types";
 import { mergePreferences } from "../../../../lib/preferences";
 import { must, RouteError, userRoute } from "../../../../lib/session";
 
@@ -28,16 +29,18 @@ export const PATCH = (request: Request, { params }: Context) => userRoute(async 
   }
   const interview = body?.interview_at;
   if (interview !== undefined && interview !== null && (typeof interview !== "string" || Number.isNaN(Date.parse(interview)))) throw new RouteError("La fecha no es válida.", 400);
-  if (!Object.keys(updates).length && interview === undefined) throw new RouteError("No hay nada que guardar.", 400);
+  const followed = body?.followed;
+  if (followed !== undefined && followed !== true) throw new RouteError("Petición no válida.", 400);
+  if (!Object.keys(updates).length && interview === undefined && !followed) throw new RouteError("No hay nada que guardar.", 400);
 
   const job = Object.keys(updates).length
     ? must(await db.from("jobs").update(updates).eq("user_id", userId).eq("id", id).select("id").maybeSingle(), "No se pudo guardar el cambio.")
     : must(await db.from("jobs").select("id").eq("user_id", userId).eq("id", id).maybeSingle(), "No se pudo guardar el cambio.");
   if (!job) throw new RouteError("Esta oferta ya no existe.", 404);
-  if (updates.status === undefined && interview === undefined) return { ok: true };
+  if (updates.status === undefined && interview === undefined && !followed) return { ok: true };
 
   // La fecha de cada fase no tiene columna propia: se guarda con tus preferencias.
-  const entry = { ...(updates.status !== undefined && { since: updates.status === "Nuevo" ? null : new Date().toISOString() }), ...(interview !== undefined && { interview_at: interview }) };
+  const entry = applicationEntry({ status: updates.status as Status | undefined, interview_at: interview as string | null | undefined, followed });
   const profile = must(await db.from("user_profiles").select("preferences").eq("id", userId).single(), "No se pudo guardar la fecha.") as { preferences: unknown };
   must(await db.from("user_profiles").update({ preferences: mergePreferences(profile.preferences, { applications: { [id]: entry } }) }).eq("id", userId).select("id"), "No se pudo guardar la fecha.");
   return { ok: true, application: entry };

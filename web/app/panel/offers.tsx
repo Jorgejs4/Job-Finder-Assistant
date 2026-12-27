@@ -1,11 +1,11 @@
 "use client";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { countBy, inView, NO_FILTERS, queryJobs, toCsv, type Filters, type Range, type Sort, type View } from "../../lib/jobs/query";
-import { STATUSES, type Job, type Status } from "../../lib/jobs/types";
-import { day, euros, plural, type Application } from "./data";
+import { STATUSES, type Job } from "../../lib/jobs/types";
+import { day, euros, plural, type Application, type Patch } from "./data";
 import Detail from "./detail";
 
-type Props = { view: View; jobs: Job[]; range: Range; loading: boolean; checking: boolean; onOpen: (id: string | null) => void; applications: Record<string, Application>; update: (job: Job, patch: { status?: Status; archived?: boolean; interview_at?: string | null }) => Promise<boolean> };
+type Props = { view: View; jobs: Job[]; range: Range; loading: boolean; checking: boolean; onOpen: (id: string | null) => void; applications: Record<string, Application>; update: (job: Job, patch: Patch) => Promise<boolean> };
 const STEP = 50;
 
 export default function Offers({ view, jobs, range, loading, checking, onOpen, applications, update }: Props) {

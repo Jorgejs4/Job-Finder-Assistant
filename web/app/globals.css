@@ -13,7 +13,7 @@ a.nav,a.button{text-decoration:none;display:inline-block}.nav{font-size:inherit}
 .link-button{background:transparent;color:var(--accent);padding:4px 0;font-size:13px;font-weight:600}
 .file-button{position:relative;cursor:pointer;overflow:hidden}.file-button input{position:absolute;inset:0;opacity:0;cursor:pointer}.file-button:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 .notice{background:var(--accent-soft);color:var(--accent-deep);padding:12px;border-radius:9px;margin-bottom:16px}
-.warning-box{background:var(--warning-soft);color:var(--warning-text);border:1px solid var(--warning-line);padding:12px 14px;border-radius:9px;margin-bottom:16px}.warning-box ul{margin:8px 0 0;padding-left:20px}
+.warning-box{background:var(--warning-soft);color:var(--warning-text);border:1px solid var(--warning-line);padding:12px 14px;border-radius:9px;margin-bottom:16px}.warning-box ul{margin:8px 0 0;padding-left:20px}.actions+.warning-box{margin-top:16px}.warning-box .actions{margin-top:10px}
 .cv-form,.compare{border:0;padding:0;margin:0;min-width:0;display:grid;gap:14px}
 .cv-panel{background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:21px 23px;margin-bottom:14px}.cv-form .cv-panel{margin:0}.cv-panel h2{font-size:18px}
 .cv-item{border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:16px}.field-row{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}

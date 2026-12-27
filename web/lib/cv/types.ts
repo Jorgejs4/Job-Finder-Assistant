@@ -45,6 +45,15 @@ export const extractedCvSchema = z.object({
 export const languageSchema = z.enum(["es", "en"]);
 export const docKindSchema = z.enum(["cv", "cover_letter"]);
 
+const answered = z.object({ question: required.max(600), answer: required.max(3000) });
+export const interviewSchema = z.object({
+  technical_questions: z.array(answered).min(1).max(10),
+  behavioral_questions: z.array(answered).max(8),
+  key_topics: z.array(required.max(300)).max(8),
+  preparation_tips: z.array(required.max(600)).max(8),
+});
+
+export type InterviewPrep = z.infer<typeof interviewSchema>;
 export type Experience = z.infer<typeof experienceSchema>;
 export type BaseCv = z.infer<typeof baseCvSchema>;
 /** Texto original del CV base → traducción. Se guarda con cada versión en inglés; el navegador no puede cambiarlo. */
