@@ -25,7 +25,7 @@ http://localhost:3000/auth/callback
 
 ## Panel
 
-`app/panel/` descarga un resumen de todas las ofertas y filtra en el navegador. La lógica y sus pruebas están en `lib/jobs/`. Las reglas de archivado de `lib/jobs/archive-rules.ts` son las de `config.py`: si cambias unas, cambia las otras. Las fechas de cada candidatura se guardan en `user_profiles.preferences.applications`.
+`app/panel/` descarga un resumen de todas las ofertas y filtra en el navegador. La lógica y sus pruebas están en `lib/jobs/`. Las reglas de archivado de `lib/jobs/archive-rules.ts` son las de `config.py`: si cambias unas, cambia las otras. Las fechas de cada candidatura se guardan en `user_profiles.preferences.applications`. A los 5 días en «Aplicado» sin respuesta, el panel te recuerda que les escribas.
 
 ## Estudio de CV
 
@@ -47,7 +47,19 @@ Para ponerlo en marcha, en este orden:
 
 3. Publica la web.
 
+En el detalle de una oferta, «Crear preguntas» prepara la entrevista con tu CV confirmado y cuenta para el mismo límite diario.
+
 Comprobaciones: `npm test`, `npx tsc --noEmit` y `npm run build`.
+
+## Avisos en Telegram
+
+Como mucho una vez al día, después de una búsqueda, el buscador te envía las ofertas nuevas con un encaje suficiente y las candidaturas que toca reclamar. Para activarlo:
+
+1. En Telegram, habla con `@BotFather`, envía `/newbot` y copia el token que te da.
+2. Pégalo como `TELEGRAM_BOT_TOKEN` en las variables de entorno de Vercel y, con el mismo nombre, en los secretos de GitHub Actions. No lo pegues nunca en un chat ni en el repositorio.
+3. Publica la web y, en «Configuración», abre el bot, pulsa Iniciar y confirma.
+
+Lo que eliges se guarda en `user_profiles.preferences.notify` (`telegram_chat` y `min_score`, 70 por defecto).
 
 ## Vistas previas en Vercel
 

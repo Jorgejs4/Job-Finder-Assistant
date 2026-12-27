@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api, json } from "../../lib/api";
 import { workflowConfigSchema, type WorkflowConfig } from "../../lib/workflow-config";
 import type { Schedule } from "./data";
+import Notices from "./notices";
 
 type Props = { workflow: Record<string, unknown>; schedule: Schedule; onSaved: (workflow: WorkflowConfig, schedule: Schedule) => void; onRefilter: () => void; onReanalyze: () => void; busy: boolean };
 const defaults = workflowConfigSchema.parse({});
@@ -49,6 +50,7 @@ export default function Settings({ workflow, schedule, onSaved, onRefilter, onRe
       {message && <p className={message.ok ? "notice" : "error"} role={message.ok ? "status" : "alert"}>{message.text}</p>}
       <button className="button primary" disabled={saving}>{saving ? "Guardando…" : "Guardar configuración"}</button>
     </form>
+    <Notices />
     <section className="cv-panel tasks"><h2>Revisar las ofertas que ya tienes</h2>
       <div><p><strong>Filtrar por ubicación y encaje</strong><br />Archiva las que quedan fuera de tus ubicaciones o encajan menos del 10 %, y recupera las que ahora sí encajan. Antes verás cuántas cambian.</p><button className="button secondary" disabled={busy} onClick={onRefilter}>Filtrar ofertas</button></div>
       <div><p><strong>Volver a analizar con la IA</strong><br />Recalcula el encaje de las ofertas activas sin analizar, que han cambiado o que se puntuaron con otro CV. Gasta cuota de Gemini.</p><button className="button secondary" disabled={busy} onClick={onReanalyze}>Analizar ofertas</button></div>
