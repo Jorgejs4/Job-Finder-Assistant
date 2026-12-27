@@ -15,7 +15,7 @@
     "@supabase/supabase-js": "latest",
     "@vercel/schedules": "^0.1.0",
     "mammoth": "^1.13.1",
-    "next": "latest",
+    "next": "^16.5.3",
     "react": "latest",
     "react-dom": "latest",
     "unpdf": "^3.1.0",
@@ -28,5 +28,10 @@
     "@types/react-dom": "latest",
     "typescript": "latest",
     "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "@vercel/cli-config": {
+      "zod": "$zod"
+    }
   }
 }
