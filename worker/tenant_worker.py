@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 import time
 import uuid
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from io import BytesIO
@@ -20,7 +22,7 @@ from utils.offer_rules import AREA_REASON, ELSEWHERE_REASON, OFF_PROFILE_REASON,
 from utils.tenant_repository import Job, JobRun, TenantRepository
 from utils.workflow_config import WorkflowConfig
 from worker.availability import check_jobs, is_available, is_closed, portal as checked_portal
-from worker.notices import notify
+from worker.notices import notify, pays_less
 from worker.private_logs import run_private, workflow_inputs
 
 
@@ -29,6 +31,8 @@ MIN_TEXT = 301  # Con menos letras no es el texto de una oferta: los resúmenes 
 # Portales cuya lista no trae el texto: (segundos entre ofertas, máximo por búsqueda); el resto entra en la siguiente.
 TEXTS = {"linkedin.com": (5.0, 100), "tecnoempleo.com": (1.0, 300)}
 MAX_BLOCKS = 3
+MAX_ROLES = 6
+REPORT_EVERY = 5  # Segundos entre avisos de progreso a la web.
 MAX_SECONDS = 100 * 60  # Actions corta a las dos horas: antes de eso se deja de analizar y se cierra bien.
 
 
@@ -91,18 +95,33 @@ def profile_text(content: dict[str, Any] | None, cv_text: str) -> str:
     return json.dumps(content, ensure_ascii=False, sort_keys=True) if content else cv_text
 
 
-def search_profile(gemini: Any, text: str, content: dict[str, Any] | None, preferred: list[str] | None = None) -> tuple[list[str], str]:
-    """Puestos que buscar y descripción de la profesión. Si Gemini falla, usa los puestos del CV."""
+def search_profile(gemini: Any, text: str, content: dict[str, Any] | None, preferred: list[str] | None = None) -> tuple[list[str], str, bool]:
+    """Puestos que buscar, descripción de la profesión y si salen de Gemini. Si falla, usa los puestos del CV."""
+    known = True
     try:
         profile = gemini.analyze_cv(text)
         roles, summary, skills = list(profile.recommended_roles), profile.summary, list(profile.key_skills)
     except Exception as exc:
         print(f"[Perfil] No se pudo analizar el CV: {type(exc).__name__}")
-        content = content or {}
+        content, known = content or {}, False
         roles = [str(item.get("role") or "") for item in content.get("experience") or []]
         summary, skills = str(content.get("summary") or ""), []
-    roles = [role for role in (preferred or roles) if role.strip()][:4]
-    return roles, f"Puestos: {', '.join(roles)}\nHabilidades: {', '.join(skills[:20])}\n{summary}".strip()
+    roles = [role for role in (preferred or roles) if role.strip()][:MAX_ROLES]
+    return roles, f"Puestos: {', '.join(roles)}\nHabilidades: {', '.join(skills[:20])}\n{summary}".strip(), known
+
+
+def stable_profile(repo: TenantRepository, gemini: Any, text: str, content: dict[str, Any] | None, preferred: list[str] | None = None) -> dict[str, Any]:
+    """Los mismos puestos mientras no cambie el CV.
+
+    Gemini propone otros cada vez, y en los portales que solo se saben abiertos por salir en el buscador
+    las ofertas del puesto que ya no se busca desaparecían de la web.
+    """
+    key = _hash([text, preferred or []])
+    saved = repo.last_profile(key)
+    if saved:
+        return saved
+    roles, profession, known = search_profile(gemini, text, content, preferred)
+    return {"key": key if known else "", "roles": roles, "profession": profession}
 
 
 def job_years(job: Job) -> int | None:
@@ -133,6 +152,7 @@ class TenantWorker:
         far_places: Callable[[list[str], list[str]], set[int]] | None = None,
         readers: dict[str, Callable[[str], tuple[str, str]]] | None = None,
         notifier: Callable[[TenantRepository, list[Job], WorkflowConfig], tuple[int, str]] | None = None,
+        profile: dict[str, Any] | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
     ):
@@ -147,10 +167,25 @@ class TenantWorker:
         self.reads: dict[str, int] = {}  # Ofertas leídas y fallos seguidos, por portal.
         self.misses: dict[str, int] = {}
         self.notifier = notifier
+        self.profile = profile  # Se guarda con la búsqueda para que la siguiente busque lo mismo.
+        self.run_id: str | None = None
+        self._reported = float("-inf")
+        self._report_lock = threading.Lock()
         self.sleep = sleep
         self.clock = clock
         self.postponed: set[str] = set()  # Enlaces de ofertas nuevas que se quedaron sin texto.
         self.saved: dict[str, Job] = {}  # Lo guardado, por enlace. Se lee una vez: son decenas de MB.
+
+    def _report(self, phase: str, done: int = 0, total: int = 0, found: int = 0, *, now: bool = False) -> None:
+        """Cuenta a la web por dónde va. Si falla, la búsqueda sigue."""
+        with self._report_lock:
+            if not self.run_id or (not now and self.clock() - self._reported < REPORT_EVERY):
+                return
+            self._reported = self.clock()
+            try:
+                self.repo.update_run(self.run_id, {"stats": {"progress": {"phase": phase, "done": done, "total": total, "found": found}}})
+            except Exception as exc:
+                print(f"[Progreso] {type(exc).__name__}")
 
     def _apply(self, jobs: list[Job], updates: dict[str, Any], *, only_new: bool = False) -> None:
         """El mismo cambio en la base de datos y en lo leído. `only_new` respeta lo que acabes de marcar en la web."""
@@ -186,12 +221,19 @@ class TenantWorker:
                 fixed += 1
         print(f"[Datos] {sum(map(len, groups.values()))} nombres y lugares corregidos y {fixed} fichas")
 
+    @staticmethod
+    def _portal_of(scraper: Any) -> int:
+        """Las consultas de un mismo portal, una por puesto, comparten buscador."""
+        return id(getattr(scraper, "scraper", scraper))
+
     def _read_portals(self, locations: list[str]) -> list[tuple[list[dict[str, Any]], str]]:
         """Ofertas y fallo de cada buscador. Cada portal va a su ritmo, pero no espera a los demás."""
         portals: dict[int, list[int]] = {}
         for index, scraper in enumerate(self.scrapers):
-            portals.setdefault(id(getattr(scraper, "scraper", scraper)), []).append(index)
+            portals.setdefault(self._portal_of(scraper), []).append(index)
         found: list[tuple[list[dict[str, Any]], str]] = [([], "")] * len(self.scrapers)
+        done: list[int] = []
+        self._report("portals", 0, len(self.scrapers), now=True)
 
         def read(indexes: list[int]) -> None:
             for index in indexes:
@@ -200,6 +242,8 @@ class TenantWorker:
                 except Exception as exc:
                     print(f"[Scraper] Error aislado: {exc}")
                     found[index] = ([], str(exc)[:200] or type(exc).__name__)
+                done.append(index)
+                self._report("portals", len(done), len(self.scrapers), sum(len(results) for results, _ in found))
 
         if portals:
             with ThreadPoolExecutor(max_workers=len(portals)) as pool:
@@ -421,8 +465,11 @@ class TenantWorker:
         settings = WorkflowConfig.from_mapping(config)
         do_reanalyze = settings.reanalyze if reanalyze is None else reanalyze
         started = self.clock()
-        self.repo.close_dead_runs()
-        run = self.repo.create_run(JobRun(run_key=uuid.uuid4().hex))  # Una fila por búsqueda: así queda el historial.
+        run = self.repo.start_run(uuid.uuid4().hex)  # Una fila por búsqueda: así queda el historial.
+        if not run:
+            print("[Búsqueda] Ya hay otra en marcha")  # Dos a la vez se pisan y gastan el doble de cuota.
+            return {"errors": 0}
+        self.run_id = run.id
         progress: dict[str, Any] = {"stats": {}, "errors": []}
         try:
             self._run(run, settings, do_reanalyze, started, progress)
@@ -432,7 +479,7 @@ class TenantWorker:
             self.repo.finish_run(run.id, status="failed", stats=progress["stats"], errors=[*progress["errors"], reason])
             raise
         self.repo.finish_run(run.id, status="completed", stats=progress["stats"], errors=progress["errors"])
-        counts = {key: value for key, value in progress["stats"].items() if key != "searched"}  # Las consultas dicen tu profesión: no van al registro público.
+        counts = {key: value for key, value in progress["stats"].items() if isinstance(value, int)}  # Las consultas dicen tu profesión: no van al registro público.
         return {**counts, "errors": len(progress["errors"])}
 
     def _notify(self, settings: WorkflowConfig, progress: dict[str, Any]) -> None:
@@ -451,14 +498,19 @@ class TenantWorker:
         completed_sources: set[str] = set()
         searched: dict[str, str] = {}
         errors: list[str] = progress["errors"]
+        known: set[str] | None = None  # Enlaces que ya estaban guardados.
         if not do_reanalyze:
             found = self._read_portals(settings.locations)
+            self._report("review", now=True)
             self._load_saved()
+            known = set(self.saved)
             portals: dict[str, str] = {}  # Portal sin ofertas todavía -> motivo.
             productive: set[str] = set()
             blocked: dict[str, str] = {}  # Portal que dejó de responder a mitad -> motivo.
+            # El tope es por consulta, pero hay portales que con la primera lo leen todo: gastan el de las demás.
+            room = Counter(self._portal_of(scraper) for scraper in self.scrapers)
             for scraper, (results, failure) in zip(self.scrapers, found):
-                collected.extend(results[: settings.max_jobs_per_scraper])
+                collected.extend(results[: settings.max_jobs_per_scraper * room[self._portal_of(scraper)]])
                 for item in results:
                     source = str(item.get("source", "")).split("/", 1)[0]
                     if source and not getattr(scraper, "blocked", None):  # A medias no se sabe qué falta.
@@ -490,6 +542,7 @@ class TenantWorker:
                 seen = {job.id for job in saved}
                 saved += [job for job in self.saved.values() if job.id not in seen and (not job.analysis or job.analysis.get("details_pending") or job.id in completed) and is_available(job)]
         else:
+            self._report("review", now=True)
             self._load_saved()
             self._refresh_saved()
             self._filter_area(settings.locations)
@@ -498,9 +551,12 @@ class TenantWorker:
         stats = progress["stats"] = {"found": len(saved), "analyzed": 0, "cached": 0}
         if searched:
             stats["searched"] = searched
+        if self.profile and self.profile["key"]:
+            stats["profile"] = self.profile
         failures = waiting = 0  # Fallos seguidos de Gemini y ofertas que se quedan esperando.
         late = False
         limit = settings.reanalysis_limit if do_reanalyze else settings.max_gemini_jobs
+        todo: list[tuple[Job, str]] = []
         for job in sorted(saved, key=lambda job: bool(job.analysis)):  # Primero lo que no tiene nota.
             if is_closed(job) or job.archived or (self.checker and not is_available(job)):
                 continue
@@ -514,8 +570,12 @@ class TenantWorker:
             if job.analysis and job.content_hash == content_hash and not job.analysis.get("details_pending") and not old_cv:
                 stats["cached"] += 1
                 continue
-            if not self.analyzer:
-                continue
+            if self.analyzer:
+                todo.append((job, content_hash))
+
+        total = min(len(todo), limit) if limit else len(todo)
+        self._report("analyze", 0, total, now=True)
+        for job, content_hash in todo:
             late = late or self.clock() - started > MAX_SECONDS
             if late or failures >= MAX_FAILURES:
                 waiting += 1
@@ -540,18 +600,29 @@ class TenantWorker:
             except Exception as exc:
                 failures += 1
                 errors.append(f"{job.canonical_url}: {exc}")
+            self._report("analyze", stats["analyzed"], total)
             if limit and stats["analyzed"] >= limit:
                 break
+        if known is not None:
+            stats["new"] = sum(self._shown(job, settings) for url, job in self.saved.items() if url not in known)
         if waiting:
             reason = "Se acabó el tiempo" if late else "Gemini ha dejado de responder"
             errors.append(f"{reason}: {waiting} ofertas esperan a la próxima búsqueda")
 
     @staticmethod
+    def _shown(job: Job, settings: WorkflowConfig) -> bool:
+        """Si saldrá en «Mis ofertas» con la configuración guardada."""
+        return (
+            bool(job.analysis) and not job.archived and is_available(job) and not pays_less(job, settings.min_salary)
+            and not outside_experience(job_years(job), settings.min_offer_experience, settings.max_offer_experience)
+        )
+
+    @staticmethod
     def _normalize(item: dict[str, Any]) -> Job:
         data = dict(item)
-        data["canonical_url"] = TenantWorker._canonical_url(
-            data.pop("canonical_url", data.pop("link", ""))
-        )
+        link = data.pop("canonical_url", data.pop("link", ""))
+        # Hay portales cuyas condiciones piden enlazar a su página tal como la dan.
+        data["canonical_url"] = link if data.pop("keep_link", False) else TenantWorker._canonical_url(link)
         data.setdefault("source_job_id", data["canonical_url"])
         data.setdefault("raw_data", dict(item))
         for field, clean in (("title", clean_line), ("company", clean_company), ("location", clean_location), ("description", clean_text)):
@@ -581,18 +652,27 @@ class TenantWorker:
 
 def main() -> dict[str, int]:
     """CLI entry point used by Actions; all credentials come from environment secrets."""
-    from scrapers.jobspy_scraper import JobSpyScraper
-    from utils.gemini_client import GeminiClient
-    from utils.cv_storage import CVStorage
     from utils.supabase_client import create_server_client
 
     user_id, raw_config = workflow_inputs()
-    settings = WorkflowConfig.model_validate(raw_config)
     if not user_id:
         raise SystemExit("Falta el usuario de la búsqueda.")
-    gemini = GeminiClient()
-
     client = create_server_client()
+    try:
+        settings = WorkflowConfig.model_validate(raw_config)
+        worker = _build(client, user_id, settings)
+    except BaseException as exc:
+        TenantRepository(client, user_id).fail_queued(str(exc) if isinstance(exc, SystemExit) else type(exc).__name__)
+        raise
+    return worker.run(settings)
+
+
+def _build(client: Any, user_id: str, settings: WorkflowConfig) -> TenantWorker:
+    from scrapers.jobspy_scraper import JobSpyScraper
+    from utils.gemini_client import GeminiClient
+    from utils.cv_storage import CVStorage
+
+    gemini = GeminiClient()
 
     def load_cv(path: str) -> str:
         data = CVStorage(client).download_cv(user_id, path)
@@ -605,6 +685,7 @@ def main() -> dict[str, int]:
             return "\n".join(paragraph.text for paragraph in docx.Document(BytesIO(data)).paragraphs)
         return data.decode("utf-8")
 
+    from scrapers.himalayas_scraper import HimalayasScraper
     from scrapers.infojobs_scraper import InfoJobsScraper
     from scrapers.linkedin_scraper import LinkedInScraper
     from scrapers.remotive_scraper import RemotiveScraper
@@ -636,15 +717,15 @@ def main() -> dict[str, int]:
 
     confirmed = repository.get_confirmed_cv()
     text = profile_text(confirmed, cv_text)
-    roles, profession = search_profile(gemini, text, confirmed, worker_profile.preferences.get("roles"))
-    roles = _expand_search_roles(roles)
+    profile = stable_profile(repository, gemini, text, confirmed, worker_profile.preferences.get("roles"))
+    roles, profession = _expand_search_roles(profile["roles"]), profile["profession"]
     if not roles:
         raise SystemExit("No se pudo saber qué puestos buscar a partir del CV.")
     print(f"[Perfil] Consultas de puestos ({len(roles)}): {', '.join(roles)}")
 
     scraper_classes = [
         InfoJobsScraper, lambda: LinkedInScraper(last=repository.last_searches()), RemotiveScraper,
-        TecnoJobsScraper, GetOnBoardScraper,
+        TecnoJobsScraper, GetOnBoardScraper, lambda: HimalayasScraper(max_years=settings.max_offer_experience),
     ]
     if JoobleScraper.available():
         scraper_classes.append(JoobleScraper)
@@ -687,10 +768,11 @@ def main() -> dict[str, int]:
         profile_key=_hash(text),
         checker=check_jobs,
         notifier=notify,
+        profile=profile,
         far_places=gemini.far_places,
         readers={name: scraper.read_offer for scraper in scrapers for name in TEXTS if name == f"{scraper.portals[0].lower()}.com"},
     )
-    return worker.run(settings)
+    return worker
 
 
 if __name__ == "__main__":

@@ -1,9 +1,10 @@
 "use client";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { countBy, inView, NO_FILTERS, queryJobs, toCsv, type Filters, type Range, type Sort, type View } from "../../lib/jobs/query";
+import { countBy, listed, MAX_YEARS, NO_FILTERS, queryJobs, sliderYears, toCsv, type Filters, type Range, type Sort, type View } from "../../lib/jobs/query";
 import { STATUSES, type Job } from "../../lib/jobs/types";
 import { day, euros, plural, type Application, type Patch } from "./data";
 import Detail from "./detail";
+import YearsFilter from "./years";
 
 type Props = { view: View; jobs: Job[]; range: Range; loading: boolean; checking: boolean; onOpen: (id: string | null) => void; applications: Record<string, Application>; update: (job: Job, patch: Patch) => Promise<boolean> };
 const STEP = 50;
@@ -13,8 +14,11 @@ export default function Offers({ view, jobs, range, loading, checking, onOpen, a
   const [limit, setLimit] = useState(STEP), [selectedId, setSelectedId] = useState<string | null>(null);
   const list = useRef<HTMLUListElement>(null), more = useRef<HTMLButtonElement>(null);
   const deferred = useDeferredValue(filters);
-  const pool = useMemo(() => jobs.filter((job) => inView(job, view, range)), [jobs, view, range]);
+  const { years, unknownYears } = deferred;
+  const pool = useMemo(() => jobs.filter((job) => listed(job, view, range, { years, unknownYears })), [jobs, view, range, years, unknownYears]);
   const found = useMemo(() => queryJobs(pool, view, deferred, range), [pool, view, deferred, range]);
+  // La lista está vacía y con toda la experiencia no lo estaría: hay que decir dónde se cambia.
+  const byYears = useMemo(() => view === "active" && !found.length && queryJobs(jobs, view, { ...deferred, years: [0, MAX_YEARS], unknownYears: true }, range).length > 0, [jobs, view, found, deferred, range]);
   const modes = useMemo(() => countBy(pool, (job) => job.mode), [pool]), sources = useMemo(() => countBy(pool, (job) => job.source), [pool]);
   const selected = selectedId ? jobs.find((job) => job.id === selectedId) : undefined;
   const set = (patch: Partial<Filters>) => { setFilters((current) => ({ ...current, ...patch })); setLimit(STEP); list.current?.scrollTo(0, 0); };
@@ -56,6 +60,7 @@ export default function Offers({ view, jobs, range, loading, checking, onOpen, a
       {view !== "unanalyzed" && <Choice label="Encaje mínimo" value={String(filters.minScore)} onChange={(value) => set({ minScore: Number(value) })} options={[["0", "Cualquier encaje"], ...[30, 50, 70, 85].map((n): Option => [String(n), `Encaje desde ${n} %`])]} />}
       <Choice label="Salario mínimo" value={String(filters.minSalary)} onChange={(value) => set({ minSalary: Number(value) })} options={[["0", "Cualquier salario"], ...[20, 25, 30, 40, 50, 60].map((n): Option => [String(n * 1000), `Desde ${n}.000 €`])]} />
       {view === "active" && <Choice label="Estado" value={filters.status} onChange={(status) => set({ status })} options={[["", "Todos los estados"], ...STATUSES.map((name): Option => [name, name])]} />}
+      {view === "active" && <YearsFilter value={filters.years ?? sliderYears(range)} unknown={filters.unknownYears} changed={filters.years !== null || !filters.unknownYears} onChange={(years) => set({ years })} onUnknown={(unknownYears) => set({ unknownYears })} />}
     </div>
     <div className="list-head">
       <span aria-live="polite">{loading && !pool.length ? "Cargando ofertas…" : plural(found.length, "oferta", "ofertas")}</span>
@@ -73,7 +78,7 @@ export default function Offers({ view, jobs, range, loading, checking, onOpen, a
           <span className="offer-side">{job.salary > 0 && <b>{job.salaryEstimated ? "≈ " : ""}{euros(job.salary)}</b>}<small>{job.createdAt && day(job.createdAt)}</small>{job.closed && <span className="pill">Cerrada</span>}{job.status !== "Nuevo" && <span className="pill">{job.status}</span>}</span>
         </button></li>)}
         {found.length > limit && <li><button ref={more} className="link-button more" onClick={() => setLimit(limit + STEP)}>Mostrar más</button></li>}
-        {!found.length && !loading && <li className="empty-list">{filtered ? <>Ninguna oferta cumple estos filtros. <button className="link-button" onClick={() => set({ ...NO_FILTERS, sort: filters.sort })}>Quitar filtros</button></> : view === "unanalyzed" ? "No queda ninguna oferta por analizar." : view === "archived" ? "No tienes ofertas archivadas." : "No hay ofertas disponibles ahora mismo. Lanza una búsqueda desde Búsquedas, o amplía la experiencia o baja el salario mínimo en Configuración."}</li>}
+        {!found.length && !loading && <li className="empty-list">{byYears ? <>Ninguna oferta entra en la experiencia elegida. Amplíala con el control «Experiencia»{unknownYears ? "" : " o incluye las que no lo dicen"}. {filtered && <button className="link-button" onClick={() => set({ ...NO_FILTERS, sort: filters.sort })}>Quitar filtros</button>}</> : filtered ? <>Ninguna oferta cumple estos filtros. <button className="link-button" onClick={() => set({ ...NO_FILTERS, sort: filters.sort })}>Quitar filtros</button></> : view === "unanalyzed" ? "No queda ninguna oferta por analizar." : view === "archived" ? "No tienes ofertas archivadas." : "No hay ofertas disponibles ahora mismo. Lanza una búsqueda desde Búsquedas, o baja el salario mínimo en Configuración."}</li>}
       </ul>
       <div className="detail">{selected
         ? <Detail key={selected.id} job={selected} application={applications[selected.id]} onClose={() => { const id = selected.id; setSelectedId(null); setTimeout(() => list.current?.querySelector<HTMLElement>(`[data-id="${id}"]`)?.focus()); }} onUpdate={(patch) => update(selected, patch)} onArchive={() => archive(selected)} />

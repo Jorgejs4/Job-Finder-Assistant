@@ -21,11 +21,11 @@ class FakeRepo:
     def __init__(self, jobs):
         self.jobs, self.saved, self.stats = jobs, {}, None
 
-    def close_dead_runs(self):
-        pass
-
-    def create_run(self, run):
+    def start_run(self, _key):
         return SimpleNamespace(id="run")
+
+    def update_run(self, _id, _updates):
+        pass
 
     def list_jobs(self, include_archived=False):
         return self.jobs

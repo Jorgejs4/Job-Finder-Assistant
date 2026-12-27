@@ -118,13 +118,13 @@ def test_every_search_keeps_its_own_row_and_dead_ones_are_closed():
     client = Client()
     client.db["job_runs"] = [
         {"id": "muerta", "user_id": "u", "run_key": "a", "status": "running", "started_at": ago(hours=5), "errors": []},
-        {"id": "viva", "user_id": "u", "run_key": "b", "status": "running", "started_at": ago(hours=1), "errors": []},
+        {"id": "perdida", "user_id": "u", "run_key": "b", "status": "queued", "started_at": ago(hours=5), "errors": []},
     ]
     search(client, Portal())
     search(client, Portal())
     runs = client.db["job_runs"]
-    assert [run["status"] for run in runs] == ["failed", "running", "completed", "completed"]
-    assert runs[0]["errors"] == ["Se cortó antes de terminar"]
+    assert [run["status"] for run in runs] == ["failed", "failed", "completed", "completed"]
+    assert [run["errors"] for run in runs[:2]] == [["Se cortó antes de terminar"], ["No llegó a arrancar"]]
 
 
 @pytest.mark.parametrize("error, reason", [(KeyboardInterrupt(), "Se cortó antes de terminar"), (RuntimeError("sin red"), "sin red")])
@@ -140,8 +140,9 @@ def test_a_broken_search_says_so(error, reason):
 
 
 def test_the_search_stops_before_actions_cuts_it():
-    client, times = Client(), iter([0, 10, MAX_SECONDS + 1])
-    search(client, Portal(*({"link": f"https://x.test/{n}"} for n in range(4))), clock=lambda: next(times))
+    client, analyzed = Client(), []
+    analyzer = lambda job, _: analyzed.append(job) or {"match_score": 50, "estimated_salary": 1}
+    search(client, Portal(*({"link": f"https://x.test/{n}"} for n in range(4))), analyzer=analyzer, clock=lambda: MAX_SECONDS + 1 if analyzed else 0)
     run = client.db["job_runs"][0]
     assert run["stats"]["analyzed"] == 1 and run["errors"][-1] == "Se acabó el tiempo: 3 ofertas esperan a la próxima búsqueda"
 

@@ -64,7 +64,7 @@ class KeyPool:
 
 class ProfileAnalysis(BaseModel):
     recommended_roles: List[str] = Field(
-        description="Lista de títulos de puestos de trabajo ideales para buscar basados en el CV (máximo 4, ej: 'React Developer', 'Frontend Engineer')."
+        description="Lista de títulos de puestos de trabajo ideales para buscar basados en el CV (máximo 6, ej: 'React Developer', 'Frontend Engineer')."
     )
     key_skills: List[str] = Field(
         description="Lista de habilidades técnicas y herramientas principales (ej: ['Python', 'Docker', 'React'])."
@@ -176,7 +176,7 @@ class GeminiClient:
         """Puestos que buscar, habilidades y años de experiencia que salen del CV."""
         prompt = f"""
         Analiza el siguiente Currículum Vitae (CV) o perfil profesional.
-        Extrae la información clave y sugiere hasta 4 títulos de trabajo específicos que se adapten perfectamente a este perfil para realizar una búsqueda de empleo efectiva en portales de empleo.
+        Extrae la información clave y sugiere hasta 6 títulos de trabajo específicos que se adapten perfectamente a este perfil para realizar una búsqueda de empleo efectiva en portales de empleo.
         El primero debe ser el que mejor encaja con el perfil. Los demás deben ser puestos distintos de su mismo sector a los que pueda optar con su formación y experiencia, no variantes del primero.
         Devuelve únicamente familias profesionales canónicas en inglés, sin Junior, Senior, Jr, Sr, Mid, Lead, Principal, Staff ni equivalentes. No devuelvas traducciones duplicadas ni títulos completos de ofertas concretas.
 

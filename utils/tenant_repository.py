@@ -330,9 +330,40 @@ class TenantRepository:
     def close_dead_runs(self) -> None:
         """Una búsqueda que Actions cortó no pudo despedirse: seguiría «en marcha» para siempre."""
         limit = datetime.now(timezone.utc) - RUN_LIMIT
+        reasons = {"running": "Se cortó antes de terminar", "queued": "No llegó a arrancar"}
         for run in self.list_runs():
-            if run.status == "running" and run.started_at and datetime.fromisoformat(run.started_at.replace("Z", "+00:00")) < limit:
-                self.finish_run(run.id, status="failed", errors=[*run.errors, "Se cortó antes de terminar"])
+            if run.status in reasons and run.started_at and datetime.fromisoformat(run.started_at.replace("Z", "+00:00")) < limit:
+                self.finish_run(run.id, status="failed", errors=[*run.errors, reasons[run.status]])
+
+    def start_run(self, run_key: str) -> JobRun | None:
+        """Abre la búsqueda, usando la fila que dejó en cola la web si la hay. None si ya hay otra en marcha."""
+        self.close_dead_runs()
+        runs = self.list_runs()
+        if any(run.status == "running" for run in runs):
+            return None
+        queued = self._queued(runs)
+        if not queued:
+            return self.create_run(JobRun(run_key=run_key))
+        self.update_run(queued.id, {"status": "running", "started_at": datetime.now(timezone.utc).isoformat()})
+        return queued.model_copy(update={"status": "running"})
+
+    @staticmethod
+    def _queued(runs: list[JobRun]) -> JobRun | None:
+        return max((run for run in runs if run.status == "queued"), key=lambda run: run.started_at or "", default=None)
+
+    def fail_queued(self, reason: str) -> None:
+        """La búsqueda no ha podido ni empezar: que en la web no se quede esperando."""
+        queued = self._queued(self.list_runs())
+        if queued:
+            self.finish_run(queued.id, status="failed", errors=[reason])
+
+    def update_run(self, run_id: str, updates: dict[str, Any]) -> None:
+        self._execute(self.client.table("job_runs").update(updates).eq("user_id", self.user_id).eq("id", str(run_id)), "actualizar ejecución")
+
+    def last_profile(self, key: str) -> dict[str, Any] | None:
+        """Puestos y sector que se sacaron de este mismo CV en la última búsqueda que los guardó."""
+        runs = [run for run in self.list_runs() if (run.stats.get("profile") or {}).get("key") == key]
+        return max(runs, key=lambda run: run.started_at or "").stats["profile"] if runs else None
 
     def list_runs(self) -> list[JobRun]:
         return [JobRun.model_validate(row) for row in self._execute_paged(self._query("job_runs"), "listar ejecuciones")]

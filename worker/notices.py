@@ -28,7 +28,7 @@ def _date(value: Any) -> datetime | None:
     return date if date.tzinfo else date.replace(tzinfo=timezone.utc)
 
 
-def _pays_less(job: Job, minimum: int | None) -> bool:
+def pays_less(job: Job, minimum: int | None) -> bool:
     """Solo cuenta un sueldo anual publicado, y por su tope."""
     stated = float(getattr(job, "salary_max", None) or getattr(job, "salary_min", None) or 0)
     return minimum is not None and 5000 <= stated < minimum
@@ -42,7 +42,7 @@ def new_offers(jobs: Iterable[Job], settings: WorkflowConfig, min_score: int, si
         scored = _date(analysis.get("scored_at"))
         if job.status != "Nuevo" or job.archived or not scored or scored <= since or (analysis.get("match_score") or 0) < min_score:
             continue
-        if is_available(job, now) and not _pays_less(job, settings.min_salary) and not outside_experience(
+        if is_available(job, now) and not pays_less(job, settings.min_salary) and not outside_experience(
             analysis.get("required_experience"), settings.min_offer_experience, settings.max_offer_experience
         ):
             found.append(job)

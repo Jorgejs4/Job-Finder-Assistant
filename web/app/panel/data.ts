@@ -4,16 +4,20 @@ import { api, json } from "../../lib/api";
 import { workflowConfigSchema } from "../../lib/workflow-config";
 import type { State } from "../../lib/jobs/availability";
 import { PARTS } from "../../lib/jobs/paging";
+import { isActive, mergeRuns, type Progress } from "../../lib/jobs/runs";
 import { isStale, toCheck, type Range } from "../../lib/jobs/query";
 import type { Job, Status } from "../../lib/jobs/types";
 
 export type Application = { since?: string | null; interview_at?: string | null; followed_at?: string | null };
 export type Patch = { status?: Status; archived?: boolean; interview_at?: string | null; followed?: true };
-export type Run = { id: string; status: string; started_at: string; finished_at: string | null; stats: { found?: number; cached?: number; analyzed?: number } | null; errors: unknown[] | null };
+export type Run = { id: string; status: string; started_at: string; finished_at: string | null; stats: { found?: number; cached?: number; analyzed?: number; new?: number; progress?: Progress } | null; errors: unknown[] | null };
 export type Schedule = { next_run_at: string; enabled: boolean } | null;
 export type Panel = { workflow: Record<string, unknown>; applications: Record<string, Application>; schedule: Schedule; runs: Run[]; skills: string[] | null };
 
 const MAX_CHECKS = 60;
+const POLL_ACTIVE_MS = 5_000, POLL_IDLE_MS = 60_000;
+
+const loadJobs = async () => (await Promise.all(Array.from({ length: PARTS }, (_, part) => api<{ jobs: Job[] }>(`/api/jobs?part=${part}`)))).flatMap((part) => part.jobs);
 
 /** Descarga las ofertas una vez; a partir de ahí filtrar y ordenar es instantáneo. */
 export function usePanel() {
@@ -23,13 +27,51 @@ export function usePanel() {
   const reload = useCallback(async () => {
     setLoading(true); setError("");
     try {
-      const parts = Promise.all(Array.from({ length: PARTS }, (_, part) => api<{ jobs: Job[] }>(`/api/jobs?part=${part}`)));
-      const [loaded] = await Promise.all([parts, api<Panel>("/api/panel").then(setPanel)]);
-      setJobs(loaded.flatMap((part) => part.jobs));
+      const [loaded] = await Promise.all([loadJobs(), api<Panel>("/api/panel").then(setPanel)]);
+      setJobs(loaded);
     } catch (e) { setError((e as Error).message); }
     setLoading(false);
   }, []);
   useEffect(() => { void reload(); }, [reload]);
+
+  // La búsqueda se sigue sola, también las automáticas: cada poco mientras hay una activa y de vez en cuando si no.
+  const active = !!panel?.runs.some((run) => isActive(run));
+  const launches = useRef(0);
+  useEffect(() => {
+    let timer = 0, alive = true, asking = false;
+    const next = () => { window.clearTimeout(timer); if (alive) timer = window.setTimeout(poll, active ? POLL_ACTIVE_MS : POLL_IDLE_MS); };
+    async function poll() {
+      window.clearTimeout(timer);
+      if (asking) return;
+      if (!document.hidden) {
+        asking = true;
+        const before = launches.current;
+        try {
+          const { run, schedule } = await api<{ run: Run | null; schedule: Schedule }>("/api/workflows");
+          // Una respuesta pedida antes de lanzar una búsqueda ya está vieja.
+          if (alive && before === launches.current) setPanel((p) => p && { ...p, schedule, runs: mergeRuns(p.runs, run) });
+        } catch { /* Se vuelve a intentar en la siguiente. */ }
+        asking = false;
+      }
+      next();
+    }
+    next();
+    document.addEventListener("visibilitychange", poll);
+    return () => { alive = false; window.clearTimeout(timer); document.removeEventListener("visibilitychange", poll); };
+  }, [active]);
+
+  const addRun = useCallback((run: Run) => { launches.current++; setPanel((p) => p && { ...p, runs: mergeRuns(p.runs, run) }); }, []);
+
+  /** La ejecución que se estaba siguiendo y acaba de terminar, para avisar y traer las ofertas nuevas sin vaciar la lista. */
+  const watched = useRef<string | null>(null), [finished, setFinished] = useState<Run | null>(null);
+  useEffect(() => {
+    if (!panel) return;
+    const done = panel.runs.find((run) => run.id === watched.current && !isActive(run));
+    watched.current = panel.runs.find((run) => isActive(run))?.id ?? null;
+    if (!done) return;
+    setFinished(done);
+    if (done.status !== "queued") loadJobs().then(setJobs).catch(() => {});
+  }, [panel]);
 
   /** Aplica el cambio al momento y lo deshace si el servidor lo rechaza. */
   const update = useCallback(async (job: Job, patch: Patch) => {
@@ -70,7 +112,7 @@ export function usePanel() {
       .finally(() => setChecking(false));
   }, [jobs, range, panel, loading, checking, opened]);
 
-  return { jobs, panel, setPanel, loading, checking, setOpened, range, error, setError, reload, update };
+  return { jobs, panel, setPanel, active, addRun, finished, loading, checking, setOpened, range, error, setError, reload, update };
 }
 
 export const euros = (value: number) => `${value.toLocaleString("es-ES")} €`;

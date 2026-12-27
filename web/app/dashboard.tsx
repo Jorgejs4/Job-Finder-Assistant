@@ -1,12 +1,14 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, json } from "../lib/api";
 import Board from "./panel/board";
-import { plural, usePanel } from "./panel/data";
+import { plural, usePanel, type Run } from "./panel/data";
 import Offers from "./panel/offers";
+import RunProgress from "./panel/progress";
 import Runs from "./panel/runs";
 import Settings from "./panel/settings";
 import Stats from "./panel/stats";
+import { isActive } from "../lib/jobs/runs";
 import Shell, { isTab, tabLabels, type Tab } from "./shell";
 
 type Refilter = { archived: number; restored: number; reasons: { name: string; count: number }[] };
@@ -14,7 +16,7 @@ type Refilter = { archived: number; restored: number; reasons: { name: string; c
 export default function Dashboard({ email, initialTab }: { email: string; initialTab?: string }) {
   const [tab, setTab] = useState<Tab>(isTab(initialTab) ? initialTab : "active");
   const [message, setMessage] = useState(""), [busy, setBusy] = useState(false), [plan, setPlan] = useState<Refilter | null>(null);
-  const { jobs, panel, setPanel, loading, checking, setOpened, range, error, setError, reload, update } = usePanel();
+  const { jobs, panel, setPanel, active, addRun, finished, loading, checking, setOpened, range, error, setError, reload, update } = usePanel();
 
   function open(next: Tab) { setTab(next); setMessage(""); setError(""); setPlan(null); window.history.replaceState(null, "", next === "active" ? "/" : `/?tab=${next}`); }
   async function run<T>(task: () => Promise<T>, done: (result: T) => void) {
@@ -22,8 +24,13 @@ export default function Dashboard({ email, initialTab }: { email: string; initia
     try { done(await task()); } catch (e) { setError((e as Error).message); }
     setBusy(false);
   }
-  const launch = (action: "search" | "reanalyze") => run(() => api("/api/workflows", json("POST", { action })), () =>
-    setMessage(action === "search" ? "Búsqueda iniciada. Las ofertas nuevas irán apareciendo cuando recargues esta página." : "Análisis iniciado. Recarga la página en unos minutos para ver los resultados."));
+  const launch = (action: "search" | "reanalyze") => run(() => api<{ run: Run }>("/api/workflows", json("POST", { action })), (result) => addRun(result.run));
+  useEffect(() => {
+    if (!finished) return;
+    const count = finished.stats?.new;
+    if (finished.status === "completed") setMessage(count === undefined ? "Búsqueda terminada." : `Búsqueda terminada: ${count ? plural(count, "oferta nueva", "ofertas nuevas") : "sin ofertas nuevas"}.`);
+    else setError(finished.status === "queued" ? "La búsqueda no ha llegado a arrancar. Prueba a lanzarla otra vez." : "La búsqueda ha fallado. Mira el motivo en Búsquedas.");
+  }, [finished, setError]);
   const refilter = (apply: boolean) => run(() => api<Refilter>("/api/jobs/refilter", json("POST", { apply })), (result) => {
     if (!apply && result.archived + result.restored > 0) { setPlan(result); return; }
     setPlan(null);
@@ -34,7 +41,8 @@ export default function Dashboard({ email, initialTab }: { email: string; initia
   const shared = { jobs, loading, applications: panel?.applications || {}, update };
   const pending = !panel && <div className="placeholder">{error ? "No se ha podido cargar." : "Cargando…"}</div>;
   return <Shell email={email} active={tab} onTab={open}>
-    <header className="topbar"><h1>{tabLabels[tab]}</h1>{tab === "unanalyzed" && <button className="button primary" disabled={busy} onClick={() => launch("reanalyze")}>Analizar ofertas</button>}</header>
+    <header className="topbar"><h1>{tabLabels[tab]}</h1>{tab === "active" && <button className="button secondary" disabled={busy || active || !panel} onClick={() => launch("search")}>{busy || active ? "Buscando…" : "Buscar ahora"}</button>}{tab === "unanalyzed" && <button className="button primary" disabled={busy || active} onClick={() => launch("reanalyze")}>Analizar ofertas</button>}</header>
+    <RunProgress run={panel?.runs.find((item) => isActive(item))} />
     {error && <p className="error" role="alert">{error} {!panel && <button className="link-button" onClick={() => void reload()}>Reintentar</button>}</p>}
     {message && <p className="notice" role="status">{message}</p>}
     {plan && <div className="warning-box" role="alertdialog" aria-label="Confirmar filtrado"><strong>Se archivarán {plural(plan.archived, "oferta", "ofertas")} y se recuperarán {plan.restored.toLocaleString("es-ES")}.</strong>

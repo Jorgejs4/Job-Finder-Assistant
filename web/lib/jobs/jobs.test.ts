@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { workflowConfigSchema } from "../workflow-config";
 import { archiveReason, planRefilter, workMode, type RuleInput } from "./archive-rules";
 import { checkOffer, classify, isCheckable } from "./availability";
-import { ANY_RANGE, countBy, daysSince, inView, median, NO_FILTERS, queryJobs, skillDemand, toCheck, toCsv } from "./query";
-import { isRunning, RUN_LIMIT_MS } from "./runs";
+import { queueRun } from "./launch";
+import { ANY_RANGE, countBy, daysSince, inView, median, NO_FILTERS, queryJobs, skillDemand, sliderYears, toCheck, toCsv, yearsLabel, type Filters } from "./query";
+import { isActive, isQueued, isRunning, mergeRuns, percent, QUEUE_LIMIT_MS, RUN_LIMIT_MS } from "./runs";
 import { parseSalary, toJob, type Job } from "./types";
 
 const job = (extra: Partial<Job>): Job => ({ id: "1", title: "Backend", company: "Acme", location: "Sevilla", source: "Indeed", status: "Nuevo", archived: false, archiveReason: "", createdAt: "2026-12-01", score: 50, mode: "Remoto", salary: 30000, salaryMax: 0, salaryEstimated: false, tech: [], experience: null, closed: false, lastSeen: new Date().toISOString(), ...extra });
@@ -127,6 +128,80 @@ describe("búsquedas en marcha", () => {
   it("solo cuenta una ejecución abierta que aún puede estar corriendo", () => {
     const now = Date.parse("2026-12-01T12:00:00Z"), run = (status: string, age: number) => isRunning({ status, started_at: new Date(now - age).toISOString() }, now);
     expect([run("running", 0), run("running", RUN_LIMIT_MS - 1), run("running", RUN_LIMIT_MS), run("completed", 0), run("failed", 0)]).toEqual([true, true, false, false, false]);
+  });
+});
+
+describe("cola y progreso", () => {
+  const now = Date.parse("2026-12-01T12:00:00Z"), run = (status: string, age: number) => ({ status, started_at: new Date(now - age).toISOString() });
+  it("una búsqueda en cola cuenta como activa solo un rato", () => {
+    expect([isQueued(run("queued", 0), now), isQueued(run("queued", QUEUE_LIMIT_MS), now), isQueued(run("running", 0), now)]).toEqual([true, false, false]);
+    expect([run("queued", 0), run("queued", QUEUE_LIMIT_MS), run("running", QUEUE_LIMIT_MS), run("completed", 0)].map((r) => isActive(r, now))).toEqual([true, false, true, false]);
+  });
+  it("reparte la barra entre las tres fases", () => {
+    const at = (phase: "portals" | "review" | "analyze", done: number, total: number) => percent({ phase, done, total, found: 0 });
+    expect([at("portals", 0, 35), at("portals", 35, 35), at("review", 1, 2), at("analyze", 0, 0), at("analyze", 12, 60), at("analyze", 70, 60), percent(undefined)]).toEqual([0, 50, 55, 60, 68, 100, null]);
+  });
+  it("pone delante lo último del servidor y olvida lo que allí ya no existe", () => {
+    const row = (id: string, hour: number, status = "completed") => ({ id, status, started_at: `2026-12-01T${hour}:00:00Z` });
+    expect(mergeRuns([row("b", 11, "queued"), row("a", 10)], row("b", 12, "running")).map((r) => `${r.id} ${r.status}`)).toEqual(["b running", "a completed"]);
+    expect(mergeRuns([row("a", 10)], row("c", 12)).map((r) => r.id)).toEqual(["c", "a"]);
+    expect(mergeRuns([row("fantasma", 12, "queued"), row("a", 10)], row("a", 10)).map((r) => r.id)).toEqual(["a"]);
+  });
+});
+
+describe("lanzar una búsqueda", () => {
+  function fake(open: { status: string; started_at: string }[]) {
+    const log: string[] = [];
+    const query = (result: unknown): object => new Proxy({}, { get: (_, key) => (key === "then" ? (done: (value: unknown) => void) => done({ data: result, error: null }) : () => query(result)) });
+    const db = { from: () => ({ select: () => query(open), insert: (row: { status: string }) => { log.push(row.status); return query({ id: "n" }); }, delete: () => { log.push("borrada"); return query(null); } }) };
+    return { db: db as never, log };
+  }
+  const answer = (status: number) => async () => new Response(null, { status });
+  it("apunta la fila en cola antes de lanzar", async () => {
+    const { db, log } = fake([{ status: "queued", started_at: new Date(Date.now() - QUEUE_LIMIT_MS).toISOString() }]);
+    expect(await queueRun(db, "u", answer(204))).toEqual({ id: "n" });
+    expect(log).toEqual(["queued"]);
+  });
+  it("no lanza dos a la vez", async () => {
+    for (const status of ["queued", "running"]) {
+      const { db, log } = fake([{ status, started_at: new Date().toISOString() }]);
+      await expect(queueRun(db, "u", answer(204))).rejects.toMatchObject({ status: 409 });
+      expect(log).toEqual([]);
+    }
+  });
+  it("borra la fila si GitHub no lanza el proceso", async () => {
+    for (const dispatch of [answer(403), async () => null]) {
+      const { db, log } = fake([]);
+      await expect(queueRun(db, "u", dispatch)).rejects.toMatchObject({ status: 502 });
+      expect(log).toEqual(["queued", "borrada"]);
+    }
+  });
+});
+
+describe("control de experiencia", () => {
+  const range = { min: null, max: 2, minSalary: 30000 };
+  const jobs = [job({ id: "dentro", experience: 1 }), job({ id: "nd" }), job({ id: "fuera", experience: 4 }), job({ id: "sinNota", experience: 5, score: null }),
+    job({ id: "pendiente", experience: 1, score: null }), job({ id: "ndPendiente", score: null }), job({ id: "veterana", experience: 15 }),
+    job({ id: "barata", experience: 4, salary: 20000 }), job({ id: "aplicada", experience: 12, status: "Aplicado", salary: 20000 }), job({ id: "cerrada", experience: 4, closed: true })];
+  const ids = (filters: Partial<Filters>) => queryJobs(jobs, "active", { ...NO_FILTERS, ...filters }, range).map((x) => x.id).sort();
+  it("sin tocarlo se ve lo mismo que antes", () => {
+    expect(ids({})).toEqual(["aplicada", "dentro", "nd"]);
+  });
+  it("al ampliarlo salen las ocultas, también las que no se analizaron", () => {
+    expect(ids({ years: [0, 5] })).toEqual(["dentro", "fuera", "nd", "sinNota"]);
+    expect(ids({ years: [0, 10] })).toEqual(["aplicada", "dentro", "fuera", "nd", "sinNota", "veterana"]);
+    expect(ids({ years: [10, 10] })).toEqual(["aplicada", "nd", "veterana"]);
+  });
+  it("una vez movido filtra también las candidaturas", () => {
+    expect(ids({ years: [0, 2] })).toEqual(["dentro", "nd"]);
+  });
+  it("puede quitar las que no dicen la experiencia, con o sin moverlo", () => {
+    expect(ids({ unknownYears: false })).toEqual(["aplicada", "dentro"]);
+    expect(ids({ unknownYears: false, years: [4, 5] })).toEqual(["fuera", "sinNota"]);
+  });
+  it("empieza en el rango guardado y lo dice en palabras", () => {
+    expect([sliderYears(ANY_RANGE), sliderYears(range), sliderYears({ min: 12, max: 20, minSalary: null })]).toEqual([[0, 10], [0, 2], [10, 10]]);
+    expect(([[0, 2], [3, 3], [1, 1], [5, 10], [10, 10], [0, 10]] as [number, number][]).map(yearsLabel)).toEqual(["0 a 2 años", "3 años", "1 año", "5 años o más", "10 años o más", "cualquiera"]);
   });
 });
 

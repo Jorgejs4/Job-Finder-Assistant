@@ -2,8 +2,11 @@ import { CHECKED_SOURCES, FRESH_DAYS, RECHECK_MS } from "./availability";
 import type { Job, Status } from "./types";
 
 export type Sort = "score" | "recent" | "salary";
-export type Filters = { search: string; mode: string; source: string; status: string; minScore: number; minSalary: number; sort: Sort };
-export const NO_FILTERS: Filters = { search: "", mode: "", source: "", status: "", minScore: 0, minSalary: 0, sort: "score" };
+export type Filters = { search: string; mode: string; source: string; status: string; minScore: number; minSalary: number;
+  /** Años elegidos en el control de experiencia; null usa los guardados. El máximo del control significa sin límite. */
+  years: [number, number] | null; unknownYears: boolean; sort: Sort };
+export const NO_FILTERS: Filters = { search: "", mode: "", source: "", status: "", minScore: 0, minSalary: 0, years: null, unknownYears: true, sort: "score" };
+export const MAX_YEARS = 10;
 export type View = "active" | "unanalyzed" | "archived";
 
 export const normalize = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
@@ -21,13 +24,36 @@ const paysLess = (job: Job, min: number | null) => min !== null && !job.salaryEs
 /** Sigue abierta, pide la experiencia que buscas y no publica menos de tu mínimo. Lo que la oferta no dice no la oculta. */
 export function visible(job: Job, range: Range, now = Date.now()): boolean {
   if (!isOpen(job, now) || paysLess(job, range.minSalary)) return false;
-  return job.experience === null || ((range.min === null || job.experience >= range.min) && (range.max === null || job.experience <= range.max));
+  return job.experience === null || within(job.experience, range.min, range.max);
+}
+const within = (years: number, min: number | null, max: number | null) => (min === null || years >= min) && (max === null || years <= max);
+
+/** Dónde empieza el control de experiencia: en el rango guardado. */
+export const sliderYears = (range: Range): [number, number] => [Math.min(range.min ?? 0, MAX_YEARS), Math.min(range.max ?? MAX_YEARS, MAX_YEARS)];
+
+export function yearsLabel([min, max]: [number, number]): string {
+  if (max === MAX_YEARS) return min === 0 ? "cualquiera" : `${min} años o más`;
+  if (min === max) return min === 1 ? "1 año" : `${min} años`;
+  return `${min} a ${max} años`;
 }
 
 /** Tus candidaturas cerradas siguen en «Candidaturas»; aquí solo sale lo que admite solicitudes. */
 export function inView(job: Job, view: View, range: Range = ANY_RANGE, now = Date.now()): boolean {
   if (view === "archived") return job.archived;
   return !job.archived && (view === "unanalyzed") === (job.score === null) && (job.status === "Nuevo" ? visible(job, range, now) : isOpen(job, now));
+}
+
+/**
+ * Lo que entra en la lista antes de buscar y filtrar. En «Mis ofertas» el control de experiencia sustituye al rango guardado,
+ * y enseña también las que se quedaron sin analizar por caer fuera de él.
+ */
+export function listed(job: Job, view: View, range: Range, { years, unknownYears }: Pick<Filters, "years" | "unknownYears">, now = Date.now()): boolean {
+  if (view !== "active") return inView(job, view, range, now);
+  if (!unknownYears && job.experience === null) return false;
+  if (!years) return inView(job, view, range, now);
+  if (job.archived || (job.experience !== null && !within(job.experience, years[0], years[1] === MAX_YEARS ? null : years[1]))) return false;
+  if (job.score === null && (job.experience === null || within(job.experience, range.min, range.max))) return false;
+  return isOpen(job, now) && (job.status !== "Nuevo" || !paysLess(job, range.minSalary));
 }
 
 /** Se puede abrir en su portal y hace rato que no se mira. */
@@ -43,7 +69,7 @@ export function toCheck(jobs: Job[], range: Range, tried: ReadonlySet<string>, n
 export function queryJobs(jobs: Job[], view: View, filters: Filters, range: Range = ANY_RANGE, now = Date.now()): Job[] {
   const words = normalize(filters.search).split(/\s+/).filter(Boolean);
   const found = jobs.filter((job) => {
-    if (!inView(job, view, range, now)) return false;
+    if (!listed(job, view, range, filters, now)) return false;
     if (filters.mode && job.mode !== filters.mode) return false;
     if (filters.source && job.source !== filters.source) return false;
     if (filters.status && job.status !== filters.status) return false;

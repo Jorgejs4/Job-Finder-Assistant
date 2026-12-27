@@ -211,8 +211,8 @@ def test_profile_comes_from_the_cv_when_gemini_fails():
     def fail(_text):
         raise RuntimeError("cuota")
 
-    roles, profession = search_profile(SimpleNamespace(analyze_cv=fail), "cv", {"experience": [{"role": "Camarero"}], "summary": "Sala"})
-    assert roles == ["Camarero"] and "Sala" in profession
+    roles, profession, known = search_profile(SimpleNamespace(analyze_cv=fail), "cv", {"experience": [{"role": "Camarero"}], "summary": "Sala"})
+    assert roles == ["Camarero"] and "Sala" in profession and not known
     assert search_profile(SimpleNamespace(analyze_cv=fail), "cv", None)[0] == [] and _expand_search_roles([]) == []
 
 

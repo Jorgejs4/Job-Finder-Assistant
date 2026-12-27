@@ -1,4 +1,7 @@
+import math
 import re
+import time
+import unicodedata
 from typing import List, Dict, Any
 
 import httpx
@@ -8,20 +11,31 @@ import config
 from worker.availability import classify
 
 
+def _plain(text: str) -> str:
+    decomposed = unicodedata.normalize("NFD", text.lower().strip())
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
 class TecnoJobsScraper(BaseScraper):
     """
     Scraper de Tecnoempleo.com — portal IT/tech líder en España.
+
+    Si caben en pocas páginas, lee de una vez todas las ofertas de la provincia, que incluyen las que se hacen
+    en remoto desde ella: puesto por puesto se quedaba sin ver cuatro de cada cinco. Si no caben, busca cada puesto.
     La lista solo trae un resumen de cada oferta: `read_offer` lee el texto en su página.
     """
     portals = ["TecnoEmpleo"]
 
-    MAX_RESULTS = config.MAX_JOBS_PER_SCRAPER
-    TECNOEMPLEO_PROVINCES = {
-        "sevilla": "274", "madrid": "263", "barcelona": "240",
-        "valencia": "279", "malaga": "291", "bizkaia": "480",
-        "guipuzcoa": "200", "aragon": "50", "asturias": "33",
-        "galicia": "15", "castilla": "45", "murcia": "30",
-    }
+    URL = "https://www.tecnoempleo.com/ofertas-trabajo/"
+    PAGE = 30  # Ofertas por página.
+    WHOLE_PAGES = 15  # Con más, el lugar es demasiado grande para leerlo entero.
+    ROLE_PAGES = 3
+    PAUSE = 1
+
+    def __init__(self):
+        super().__init__()
+        self._provinces: Dict[str, str] = {}  # Provincia -> su número, según su propio buscador.
+        self._whole: Dict[str, bool] = {}  # Lugar -> si se ha leído entero.
 
     def _fetch(self, url: str, params: dict = None) -> str:
         try:
@@ -36,42 +50,62 @@ class TecnoJobsScraper(BaseScraper):
             print(f"[TecnoEmpleo] Error curl_cffi: {e}")
         return ""
 
-    def scrape_jobs(self, search_query: str, locations: List[str]) -> List[Dict[str, Any]]:
-        print(f"[TecnoEmpleo] Buscando ofertas para '{search_query}'...")
-        jobs = []
-        encoded = search_query.replace(" ", "+")
-
-        # Determinar parámetros de ubicación
-        is_remote = any(loc.lower() in ("remoto", "remote") for loc in (locations or []))
-        province_code = ""
-        if not is_remote and locations:
-            for loc in locations:
-                code = self.TECNOEMPLEO_PROVINCES.get(loc.lower().strip())
-                if code:
-                    province_code = code
-                    break
-
-        url = f"https://www.tecnoempleo.com/ofertas-trabajo/?te={encoded}"
-        if is_remote:
-            url += "&en_remoto=,1,"
-        elif province_code:
-            url += f"&pr=,{province_code},"
-
-        html = self._fetch(url)
+    def _page(self, params: Dict[str, str], number: int) -> tuple[List[Dict[str, Any]], int]:
+        """Ofertas de una página y cuántas hay en total."""
+        if self.blocked:
+            return [], 0
+        time.sleep(self.PAUSE)
+        params = {**params, **({"pagina": str(number)} if number > 1 else {})}
+        html = self._fetch(self.URL, params) or self.get_html(self.URL, params)
         if not html:
-            html = self.get_html(url)
-
-        if not html:
-            print("[TecnoEmpleo] No se pudo obtener HTML")
-            return []
-
+            self.problem = self.problem or "no ha respondido"
+            self.blocked["TecnoEmpleo"] = self.problem
+            return [], 0
         soup = BeautifulSoup(html, "html.parser")
+        if not self._provinces:
+            self._provinces = {_plain(item.get_text()): item["value"] for item in soup.select('select[name="pr"] option[value]') if item["value"]}
+        head = soup.find("h1")
+        count = re.match(r"\s*([\d.]+)", head.get_text()) if head else None
+        return self._offers(soup), int(count.group(1).replace(".", "")) if count else 0
+
+    def _read(self, params: Dict[str, str], most: int, *, only_whole: bool = False) -> tuple[List[Dict[str, Any]], bool]:
+        """Hasta `most` páginas y si con ellas se ha leído todo. Con `only_whole`, nada si no caben."""
+        jobs, total = self._page(params, 1)
+        pages = math.ceil(total / self.PAGE)
+        if only_whole and pages > most:
+            return [], False
+        for number in range(2, min(pages, most) + 1):
+            jobs += self._page(params, number)[0]
+        return jobs, not self.blocked and 0 < pages <= most
+
+    def scrape_jobs(self, search_query: str, locations: List[str]) -> List[Dict[str, Any]]:
+        jobs: Dict[str, Dict[str, Any]] = {}
+        for location in locations or ["España"]:
+            place = _plain(config.LOCATION_ALIASES.get(location.lower().strip(), location))
+            if self._whole.get(place):
+                continue
+            if place != "remoto" and not self._provinces:
+                self._page({"te": search_query}, 1)  # Trae la lista de provincias.
+            code = self._provinces.get(place)
+            where = {"en_remoto": ",1,"} if place == "remoto" else {"pr": f",{code},"} if code else {}
+            found: List[Dict[str, Any]] = []
+            if where and place not in self._whole:
+                found, self._whole[place] = self._read(where, self.WHOLE_PAGES, only_whole=True)
+            if not self._whole.get(place):
+                found += self._read({"te": search_query, **where}, self.ROLE_PAGES)[0]
+            for job in found:
+                jobs.setdefault(job["link"], job)
+        print(f"[TecnoEmpleo] {len(jobs)} ofertas encontradas.")
+        return list(jobs.values())
+
+    def _offers(self, soup: BeautifulSoup) -> List[Dict[str, Any]]:
+        jobs = []
 
         # TecnoEmpleo usa cards con enlaces a /{empresa}/{tecnologias}/rf-{id}
         links = soup.find_all("a", href=re.compile(r"/rf-[a-f0-9]+"))
         seen = set()
 
-        for link in links[:self.MAX_RESULTS]:
+        for link in links:
             try:
                 href = link.get("href", "")
                 if href.startswith("/"):
@@ -131,7 +165,6 @@ class TecnoJobsScraper(BaseScraper):
             except Exception:
                 continue
 
-        print(f"[TecnoEmpleo] {len(jobs)} ofertas encontradas.")
         return jobs
 
     def read_offer(self, url: str) -> tuple[str, str]:

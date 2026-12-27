@@ -27,7 +27,7 @@ class LinkedInScraper(BaseScraper):
     PAUSE = 15  # Segundos entre búsquedas; entre páginas ya espera JobSpy.
     COOLDOWN = 90  # Segundos de espera tras un corte.
     MAX_WAITS = 4  # Esperas al buscar y, aparte, al leer textos.
-    MAX_JOBS = 20  # Por puesto y lugar.
+    MAX_JOBS = 40  # Por puesto y lugar.
     MARGIN = timedelta(hours=24)  # LinkedIn tarda en listar algunas ofertas: las ventanas se pisan.
     DISTANCE = 25  # Millas, lo mismo que usa la web de LinkedIn.
 
