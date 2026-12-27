@@ -56,10 +56,9 @@ def test_unknown_experience_is_never_outside():
     assert not outside_experience(12, None, None)
 
 
-def test_experience_range_is_validated_and_keeps_the_analysis_cache():
+def test_experience_range_is_validated():
     with pytest.raises(ValueError):
         WorkflowConfig(min_offer_experience=5, max_offer_experience=2)
-    assert WorkflowConfig(max_offer_experience=2).analysis_hash() == WorkflowConfig().analysis_hash()
 
 
 @pytest.mark.parametrize("status, url, body, state", [

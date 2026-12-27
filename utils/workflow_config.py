@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import time
 from typing import Any
 
@@ -17,7 +15,7 @@ class WorkflowConfig(BaseModel):
 
     locations: list[str] = Field(default_factory=lambda: ["Remoto"], min_length=1, max_length=20)
     years_of_experience: int = Field(default=0, ge=0, le=60)
-    # Años que pueden pedir las ofertas; vacío es sin límite. No entran en analysis_hash: cambiarlos no repite análisis.
+    # Años que pueden pedir las ofertas; vacío es sin límite.
     min_offer_experience: int | None = Field(default=None, ge=0, le=20)
     max_offer_experience: int | None = Field(default=None, ge=0, le=20)
     min_salary: int | None = Field(default=20000, ge=0, le=2_000_000)
@@ -27,6 +25,7 @@ class WorkflowConfig(BaseModel):
     jobspy_sites: list[str] = Field(default_factory=lambda: ["indeed"], max_length=10)
     headless: bool = False
     max_gemini_jobs: int = Field(default=0, ge=0, le=2_000)
+    # `workers`, `rate_limit_seconds` y `reanalysis_workers` ya no hacen nada; siguen aquí por las configuraciones guardadas.
     workers: int = Field(default=3, ge=1, le=20)
     rate_limit_seconds: float = Field(default=6.0, ge=0, le=600)
     schedule_time: str = "07:00"
@@ -64,6 +63,3 @@ class WorkflowConfig(BaseModel):
     def from_mapping(cls, value: "WorkflowConfig | dict[str, Any] | None") -> "WorkflowConfig":
         return value if isinstance(value, cls) else cls.model_validate(value or {})
 
-    def analysis_hash(self) -> str:
-        payload = self.model_dump(include={"years_of_experience", "min_salary", "max_gemini_jobs", "reanalysis_limit"})
-        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()

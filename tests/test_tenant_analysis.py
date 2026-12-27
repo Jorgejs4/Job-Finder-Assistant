@@ -28,20 +28,17 @@ class FakeGemini:
 
 
 class FakeRepo:
-    def __init__(self, jobs, hit=None):
-        self.jobs, self.hit, self.saved, self.stats = jobs, hit, {}, None
+    def __init__(self, jobs):
+        self.jobs, self.saved, self.stats = jobs, {}, None
 
-    def get_profile(self):
-        return None
+    def close_dead_runs(self):
+        pass
 
     def create_run(self, run):
         return SimpleNamespace(id="run")
 
     def list_jobs(self, include_archived=False):
         return self.jobs
-
-    def find_cached_analysis(self, *_):
-        return self.hit
 
     def save_analysis_cache(self, job_id, content_hash, analysis_hash, analysis):
         self.saved[job_id] = analysis
@@ -56,13 +53,12 @@ SETTINGS = WorkflowConfig(reanalyze=True)
 def make_job(analysis):
     job = Job(id="j1", title="Backend", company="Acme", description="Python", canonical_url="https://x.test/1", analysis=analysis)
     job.content_hash = _hash({"title": job.title, "company": job.company, "description": job.description, "url": job.canonical_url})
-    job.analysis_hash = SETTINGS.analysis_hash()
     return job
 
 
-def run(job, gemini, hit=None):
+def run(job, gemini):
     worker = TenantWorker(None, "u1", analyzer=lambda j, s: analyze_job(gemini, "cv", j, s))
-    worker.repo = FakeRepo([job], hit)
+    worker.repo = FakeRepo([job])
     worker.run(SETTINGS)
     return worker.repo
 
@@ -90,9 +86,3 @@ def test_old_analysis_is_untouched():
     gemini = FakeGemini()
     repo = run(make_job({"match_score": 70, "cover_letter": "Hola"}), gemini)
     assert repo.saved == {} and gemini.calls == [] and repo.stats["cached"] == 1
-
-
-def test_pending_cache_hit_is_not_reused():
-    job = make_job({"details_pending": True})
-    repo = run(job, FakeGemini(), hit=job)
-    assert repo.saved["j1"]["details_pending"] is False

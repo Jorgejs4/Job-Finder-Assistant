@@ -14,7 +14,7 @@ SUPABASE_SERVICE_ROLE_KEY=<server-only-secret>
 
 `create_browser_client()` solo usa la clave anon/publishable. `create_server_client()` exige `SUPABASE_SERVICE_ROLE_KEY`; nunca expongas esa clave en el navegador ni la pongas en GitHub Actions logs.
 
-El dashboard permite configurar por usuario las ubicaciones, salario, experiencia, fuentes, límites de ofertas, workers Gemini, modo headless, frecuencia y límites de reanálisis. Esos valores se validan con `WorkflowConfig`, se guardan en `user_profiles.preferences` y se envían al workflow como JSON validado.
+El dashboard permite configurar por usuario las ubicaciones, salario, experiencia, fuentes, límites de ofertas, modo headless, frecuencia y límites de reanálisis. Esos valores se validan con `WorkflowConfig`, se guardan en `user_profiles.preferences` y se envían al workflow como JSON validado.
 
 ## Sesiones y RLS
 
@@ -40,7 +40,7 @@ Los workflows tienen `contents: read`, reciben únicamente inputs tipados como t
 
 El scheduler debe ejecutarse como proceso backend con `Scheduler(create_server_client(), dispatch_workflow)`. La función `claim_due_workflows` de la migración reclama filas con `FOR UPDATE SKIP LOCKED` y un lease, evitando que dos instancias despachen al mismo usuario.
 
-El punto de integración del worker es `TenantWorker`: inyecta scrapers y analizador para producción o tests, y limita toda lectura/escritura a `TenantRepository(client, user_id)`. La caché exige `content_hash` y `analysis_hash`; el worker nunca usa el pipeline SQLite/GitHub legado.
+El punto de integración del worker es `TenantWorker`: inyecta scrapers y analizador para producción o tests, y limita toda lectura/escritura a `TenantRepository(client, user_id)`. Un análisis se reutiliza mientras no cambie `content_hash` (el texto de la oferta); `analysis_hash` guarda con qué CV se hizo y solo cuenta al volver a analizar; el worker nunca usa el pipeline SQLite/GitHub legado.
 
 Por cada oferta nueva, el worker hace dos llamadas a Gemini: puntuación y detalles (salario, experiencia y consejos). Si fallan los detalles, guarda la puntuación con `details_pending` y lo reintenta en la siguiente ejecución. El CV y la carta ya no se generan aquí: se crean bajo demanda en la web.
 

@@ -6,13 +6,16 @@ import hashlib
 import json
 import re
 import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import PurePosixPath
 from typing import Any, Callable, Iterable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from utils.offer_rules import OFF_PROFILE_REASON, outside_experience, required_years
+from utils.gemini_client import GeminiExhausted
+from utils.offer_rules import ELSEWHERE_REASON, OFF_PROFILE_REASON, outside_experience, required_years
 from utils.tenant_repository import Job, JobRun, TenantRepository
 from utils.workflow_config import WorkflowConfig
 from worker.availability import check_jobs, is_available, is_closed, portal as checked_portal
@@ -24,12 +27,16 @@ MIN_TEXT = 200  # Con menos letras no es el texto de una oferta.
 MAX_TEXTS = 100  # Textos de LinkedIn que se leen por búsqueda; el resto entra en la siguiente.
 TEXT_PAUSE = 5.0
 MAX_BLOCKS = 3
+MAX_SECONDS = 100 * 60  # Actions corta a las dos horas: antes de eso se deja de analizar y se cierra bien.
 
 
 def _identity(url: str) -> str:
-    """LinkedIn da la misma oferta con varios enlaces: lo que no cambia es su número."""
+    """Hay portales que dan la misma oferta con varios enlaces: lo que no cambia es su número o su nombre."""
     match = re.match(r"https?://(?:[\w-]+\.)?linkedin\.com/jobs/view/(?:.*-)?(\d+)/?(?:\?|$)", url)
-    return f"linkedin:{match.group(1)}" if match else url
+    if match:
+        return f"linkedin:{match.group(1)}"
+    match = re.match(r"https?://(?:www\.)?getonbrd\.com(?::\d+)?/(?:jobs|empleos)/(?:[\w-]+/)?([\w-]+)/?(?:\?|$)", url)
+    return f"getonbrd:{match.group(1)}" if match else url
 
 
 def _hash(value: Any) -> str:
@@ -123,23 +130,53 @@ class TenantWorker:
         *,
         scrapers: Iterable[Any] = (),
         analyzer: Callable[..., Any] | None = None,
-        cv_loader: Callable[[str], str] | None = None,
         off_profile: Callable[[list[str]], set[int]] | None = None,
         profile_key: str | None = None,
         checker: Callable[[Iterable[Job]], dict[str, str]] | None = None,
         read_offer: Callable[[str], tuple[str, str]] | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
     ):
         self.repo = TenantRepository(client, user_id)
         self.scrapers = list(scrapers)
         self.analyzer = analyzer
-        self.cv_loader = cv_loader
-        self.cv_text = ""
         self.off_profile = off_profile
         self.profile_key = profile_key
         self.checker = checker
         self.read_offer = read_offer
         self.sleep = sleep
+        self.clock = clock
+        self.saved: dict[str, Job] = {}  # Lo guardado, por enlace. Se lee una vez: son decenas de MB.
+
+    def _apply(self, jobs: list[Job], updates: dict[str, Any], *, only_new: bool = False) -> None:
+        """El mismo cambio en la base de datos y en lo leído. `only_new` respeta lo que acabes de marcar en la web."""
+        self.repo.update_jobs([job.id for job in jobs], updates, only_new=only_new)
+        for job in jobs:
+            for key, value in updates.items():
+                setattr(job, key, value)
+
+    def _load_saved(self) -> None:
+        self.saved = {job.canonical_url: job for job in self.repo.list_jobs()}
+
+    def _read_portals(self, locations: list[str]) -> list[tuple[list[dict[str, Any]], str]]:
+        """Ofertas y fallo de cada buscador. Cada portal va a su ritmo, pero no espera a los demás."""
+        portals: dict[int, list[int]] = {}
+        for index, scraper in enumerate(self.scrapers):
+            portals.setdefault(id(getattr(scraper, "scraper", scraper)), []).append(index)
+        found: list[tuple[list[dict[str, Any]], str]] = [([], "")] * len(self.scrapers)
+
+        def read(indexes: list[int]) -> None:
+            for index in indexes:
+                try:
+                    found[index] = (self.scrapers[index].scrape_jobs("", locations) or [], "")
+                except Exception as exc:
+                    print(f"[Scraper] Error aislado: {exc}")
+                    found[index] = ([], str(exc)[:200] or type(exc).__name__)
+
+        if portals:
+            with ThreadPoolExecutor(max_workers=len(portals)) as pool:
+                list(pool.map(read, portals.values()))
+        return found
 
     def _judge(self, jobs: list[Job], *, batch: int = 100) -> dict[int, bool]:
         """{posición: es de otro sector}. Lo que Gemini no pudo revisar no aparece."""
@@ -161,8 +198,7 @@ class TenantWorker:
         unique = list({job.canonical_url: job for job in jobs}.values())
         if not self.off_profile or not self.profile_key:
             return unique
-        known = {job.canonical_url for job in self.repo.list_jobs()}
-        fresh = [job for job in unique if job.canonical_url not in known]
+        fresh = [job for job in unique if job.canonical_url not in self.saved]
         verdicts = self._judge(fresh)
         dropped = {fresh[index].canonical_url for index, off in verdicts.items() if off}
         for index, off in verdicts.items():
@@ -170,15 +206,41 @@ class TenantWorker:
                 fresh[index].profile_key = self.profile_key
         return [job for job in unique if job.canonical_url not in dropped]
 
-    def _match_saved(self, jobs: list[Job]) -> dict[str, Job]:
+    def _match_saved(self, jobs: list[Job]) -> None:
         """Da a cada oferta ya guardada el enlace con el que se guardó, para no repetirla."""
-        saved = {job.canonical_url: job for job in self.repo.list_jobs()}
-        links = {_identity(url): url for url in saved}
+        copies: dict[str, list[Job]] = {}
+        for job in self.saved.values():
+            copies.setdefault(_identity(job.canonical_url), []).append(job)
+        repeated: list[Job] = []
+        for group in copies.values():
+            # Se queda la que tenga tu candidatura; si no, la que se pueda comprobar y ya esté analizada.
+            group.sort(key=lambda job: (job.status != "Nuevo", not is_closed(job), bool(checked_portal(job.canonical_url)), bool(job.analysis), job.last_seen_at or ""), reverse=True)
+            repeated += [job for job in group[1:] if job.status == "Nuevo" and not is_closed(job)]
+        self._apply(repeated, {**self._closed(), "invalid_reason": "Repetida"}, only_new=True)
         for job in jobs:
-            job.canonical_url = links.get(_identity(job.canonical_url), job.canonical_url)
-        return saved
+            group = copies.get(_identity(job.canonical_url))
+            if group:
+                job.canonical_url = group[0].canonical_url
 
-    def _add_texts(self, jobs: list[Job], saved: dict[str, Job]) -> list[Job]:
+    def _drop_elsewhere(self, jobs: list[Job]) -> list[Job]:
+        """Las que su portal da por imposibles desde tus lugares: las nuevas no entran y las guardadas se archivan."""
+        ready, away, back = [], [], []
+        for job in jobs:
+            elsewhere = getattr(job, "elsewhere", False)
+            old = self.saved.get(job.canonical_url)
+            if elsewhere and not old:
+                continue
+            if old and elsewhere and not old.archived and old.status == "Nuevo":
+                away.append(old)
+            elif old and not elsewhere and old.archived and old.archive_reason == ELSEWHERE_REASON:
+                back.append(old)
+            ready.append(job)
+        self._apply(away, {"archived": True, "archive_reason": ELSEWHERE_REASON}, only_new=True)
+        self._apply(back, {"archived": False, "archive_reason": None})
+        print(f"[Lugar] {len(jobs) - len(ready)} descartadas, {len(away)} archivadas y {len(back)} recuperadas")
+        return ready
+
+    def _add_texts(self, jobs: list[Job]) -> list[Job]:
         """Pone el texto a las ofertas que llegan sin él. Las nuevas que sigan sin texto esperan a otra búsqueda."""
         ready: list[Job] = []
         read = failed = 0
@@ -186,7 +248,7 @@ class TenantWorker:
             if job.description or not self.read_offer or not _identity(job.canonical_url).startswith("linkedin:"):
                 ready.append(job)
                 continue
-            old = saved.get(job.canonical_url)
+            old = self.saved.get(job.canonical_url)
             text = (old.description or "") if old else ""
             if len(text) < MIN_TEXT and not (old and old.archived) and read < MAX_TEXTS and failed < MAX_BLOCKS:
                 if read:
@@ -196,7 +258,7 @@ class TenantWorker:
                 if state == "closed":
                     failed = 0
                     if old:
-                        self.repo.update_jobs([old.id], self._closed())
+                        self._apply([old], self._closed())
                     continue
                 if state == "open":
                     job.last_seen_at = datetime.now(timezone.utc).isoformat()
@@ -216,25 +278,20 @@ class TenantWorker:
         """Comprueba qué sigue abierto y archiva lo guardado que es de otro sector."""
         if not self.checker and not self.off_profile:
             return
-        jobs = [job for job in self.repo.list_jobs() if job.id]
+        jobs = list(self.saved.values())
         now = datetime.now(timezone.utc).isoformat()
         states = self.checker(jobs) if self.checker else {}
-        opened = [job_id for job_id, state in states.items() if state == "open"]
-        closed = [job_id for job_id, state in states.items() if state == "closed"]
-        self.repo.update_jobs(opened, {"sync_status": "active", "last_seen_at": now, "invalidated_at": None, "invalid_reason": None})
-        self.repo.update_jobs(closed, self._closed())
-        for job in jobs:
-            if states.get(job.id) == "open":
-                job.last_seen_at, job.sync_status = now, "active"
-            elif states.get(job.id) == "closed":
-                job.sync_status = "closed"
+        opened = [job for job in jobs if states.get(job.id) == "open"]
+        closed = [job for job in jobs if states.get(job.id) == "closed"]
+        self._apply(opened, {"sync_status": "active", "last_seen_at": now, "invalidated_at": None, "invalid_reason": None})
+        self._apply(closed, self._closed())
         print(f"[Disponibilidad] {len(opened)} abiertas y {len(closed)} cerradas")
 
         visible = [job for job in jobs if is_available(job)]
         for job in visible:
             years = required_years(job.title, job.description) if job_years(job) is None else None
             if years is not None:
-                self.repo.update_job(job.id, {"raw_data": {**job.raw_data, "required_years": years}})
+                self._apply([job], {"raw_data": {**job.raw_data, "required_years": years}})
 
         # Lo que archivó el usuario o tiene una candidatura en marcha no se toca.
         pending = [
@@ -243,41 +300,47 @@ class TenantWorker:
             and (not job.archived or job.archive_reason == OFF_PROFILE_REASON)
         ]
         verdicts = self._judge(pending)
-        off = [pending[index].id for index, value in verdicts.items() if value]
-        back = [pending[index].id for index, value in verdicts.items() if not value and pending[index].archived]
-        fine = [pending[index].id for index, value in verdicts.items() if not value and not pending[index].archived]
-        self.repo.update_jobs(off, {"archived": True, "archive_reason": OFF_PROFILE_REASON, "profile_key": self.profile_key})
-        self.repo.update_jobs(back, {"archived": False, "archive_reason": None, "profile_key": self.profile_key})
-        self.repo.update_jobs(fine, {"profile_key": self.profile_key})
+        off = [pending[index] for index, value in verdicts.items() if value]
+        back = [pending[index] for index, value in verdicts.items() if not value and pending[index].archived]
+        fine = [pending[index] for index, value in verdicts.items() if not value and not pending[index].archived]
+        self._apply(off, {"archived": True, "archive_reason": OFF_PROFILE_REASON, "profile_key": self.profile_key}, only_new=True)
+        self._apply(back, {"archived": False, "archive_reason": None, "profile_key": self.profile_key})
+        self._apply(fine, {"profile_key": self.profile_key})
         print(f"[Perfil] {len(off)} archivadas por ser de otro sector y {len(back)} recuperadas")
 
     def run(self, config: WorkflowConfig | dict[str, Any] | None = None, *, reanalyze: bool | None = None) -> dict[str, int]:
         settings = WorkflowConfig.from_mapping(config)
         do_reanalyze = settings.reanalyze if reanalyze is None else reanalyze
-        profile = self.repo.get_profile()
-        if profile and profile.cv_path and self.cv_loader:
-            self.cv_text = self.cv_loader(profile.cv_path)
-        run = self.repo.create_run(JobRun(run_key=_hash({"config": settings.model_dump(), "reanalyze": do_reanalyze})))
+        started = self.clock()
+        self.repo.close_dead_runs()
+        run = self.repo.create_run(JobRun(run_key=uuid.uuid4().hex))  # Una fila por búsqueda: así queda el historial.
+        progress: dict[str, Any] = {"stats": {}, "errors": []}
+        try:
+            self._run(run, settings, do_reanalyze, started, progress)
+        except BaseException as exc:  # También cuando Actions la corta o se cancela a mano.
+            reason = str(exc) if isinstance(exc, Exception) else "Se cortó antes de terminar"
+            self.repo.finish_run(run.id, status="failed", stats=progress["stats"], errors=[*progress["errors"], reason])
+            raise
+        self.repo.finish_run(run.id, status="completed", stats=progress["stats"], errors=progress["errors"])
+        return {**progress["stats"], "errors": len(progress["errors"])}
+
+    def _run(self, run: JobRun, settings: WorkflowConfig, do_reanalyze: bool, started: float, progress: dict[str, Any]) -> None:
         collected: list[dict[str, Any]] = []
         completed_sources: set[str] = set()
-        errors: list[str] = []
+        errors: list[str] = progress["errors"]
         if not do_reanalyze:
+            found = self._read_portals(settings.locations)
+            self._load_saved()
             portals: dict[str, str] = {}  # Portal sin ofertas todavía -> motivo.
             productive: set[str] = set()
             blocked: dict[str, str] = {}  # Portal que dejó de responder a mitad -> motivo.
-            for scraper in self.scrapers:
-                failure = ""
-                try:
-                    results = scraper.scrape_jobs("", settings.locations) or []
-                    collected.extend(results[: settings.max_jobs_per_scraper])
-                    for item in results:
-                        source = str(item.get("source", "")).split("/", 1)[0]
-                        if source and not getattr(scraper, "blocked", None):  # A medias no se sabe qué falta.
-                            completed_sources.add(source)
-                        productive.add(str(item.get("source", "")))
-                except Exception as exc:
-                    print(f"[Scraper] Error aislado: {exc}")
-                    failure = str(exc)[:200]
+            for scraper, (results, failure) in zip(self.scrapers, found):
+                collected.extend(results[: settings.max_jobs_per_scraper])
+                for item in results:
+                    source = str(item.get("source", "")).split("/", 1)[0]
+                    if source and not getattr(scraper, "blocked", None):  # A medias no se sabe qué falta.
+                        completed_sources.add(source)
+                    productive.add(str(item.get("source", "")))
                 blocked.update(getattr(scraper, "blocked", {}))
                 for portal in getattr(scraper, "portals", []):
                     portals[portal] = failure or getattr(scraper, "problem", "") or portals.get(portal, "")
@@ -288,74 +351,61 @@ class TenantWorker:
                 elif portal in blocked:
                     errors.append(f"{portal}: búsqueda incompleta ({reason})")
             jobs = [self._normalize(item) for item in collected if item.get("link") or item.get("canonical_url")]
-            stored = self._match_saved(jobs)
+            self._match_saved(jobs)
             observed_urls = {job.canonical_url for job in jobs}
-            saved = self.repo.sync_jobs(run.id, self._add_texts(self._drop_off_profile(jobs), stored))
-            self.repo.mark_missing(observed_urls, completed_sources)
+            saved = self.repo.sync_jobs(run.id, self._add_texts(self._drop_off_profile(self._drop_elsewhere(jobs))), self.saved)
+            self.saved.update({job.canonical_url: job for job in saved})
+            self.repo.mark_missing(observed_urls, completed_sources, self.saved.values())
             self._refresh_saved()
-            if self.checker or self.off_profile:
-                current = {job.id: job for job in self.repo.list_jobs()}
-                saved = [current.get(job.id, job) for job in saved]
+            if self.checker:  # Las que se quedaron sin analizar otro día, aunque hoy no hayan salido.
+                seen = {job.id for job in saved}
+                saved += [job for job in self.saved.values() if job.id not in seen and not job.analysis and is_available(job)]
         else:
+            self._load_saved()
             self._refresh_saved()
-            saved = self.repo.list_jobs(include_archived=False)
-            if self.checker:
-                saved = [job for job in saved if is_available(job)]
+            saved = [job for job in self.saved.values() if not self.checker or is_available(job)]
 
-        analyzed = 0
-        cached = 0
+        stats = progress["stats"] = {"found": len(saved), "analyzed": 0, "cached": 0}
         failures = waiting = 0  # Fallos seguidos de Gemini y ofertas que se quedan esperando.
+        late = False
         limit = settings.reanalysis_limit if do_reanalyze else settings.max_gemini_jobs
-        try:
-            for job in saved:
-                if is_closed(job) or (self.checker and not is_available(job)) or (job.archived and job.archive_reason == OFF_PROFILE_REASON):
-                    continue
-                if outside_experience(job_years(job), settings.min_offer_experience, settings.max_offer_experience):
-                    continue
-                content_hash = _hash({"title": job.title, "company": job.company, "description": job.description, "url": job.canonical_url})
-                analysis_hash = settings.analysis_hash()
-                pending = bool((job.analysis or {}).get("details_pending"))
-                if not pending and not settings.force_missing_documents and job.content_hash == content_hash and job.analysis_hash == analysis_hash and job.analysis:
-                    cached += 1
-                    continue
-                hit = self.repo.find_cached_analysis(content_hash, analysis_hash)
-                if hit and hit.analysis and not hit.analysis.get("details_pending"):
-                    self.repo.save_analysis_cache(job.id, content_hash, analysis_hash, {**(job.analysis or {}), **hit.analysis})
-                    cached += 1
-                    continue
-                if not self.analyzer:
-                    continue
-                if failures >= MAX_FAILURES:
-                    waiting += 1
-                    continue
-                try:
-                    result = self.analyzer(job, settings)
-                    fresh = result.model_dump() if hasattr(result, "model_dump") else dict(result)
-                    # Conserva lo que generaron versiones anteriores, como cartas ya escritas.
-                    analysis = {**(job.analysis or {}), **fresh}
-                    self.repo.save_analysis_cache(job.id, content_hash, analysis_hash, analysis)
-                    analyzed += 1
-                    failures = failures + 1 if fresh.get("details_pending") else 0
-                except Exception as exc:
-                    failures += 1
-                    errors.append(f"{job.canonical_url}: {exc}")
-                if limit and analyzed >= limit:
-                    break
-            if waiting:
-                errors.append(f"Gemini ha dejado de responder: {waiting} ofertas esperan a la próxima búsqueda")
-            self.repo.finish_run(
-                run.id, status="completed",
-                stats={"found": len(saved), "analyzed": analyzed, "cached": cached},
-                errors=errors,
-            )
-        except Exception as exc:
-            self.repo.finish_run(
-                run.id, status="failed",
-                stats={"found": len(saved), "analyzed": analyzed, "cached": cached},
-                errors=errors + [str(exc)],
-            )
-            raise
-        return {"found": len(saved), "analyzed": analyzed, "cached": cached, "errors": len(errors)}
+        for job in sorted(saved, key=lambda job: bool(job.analysis)):  # Primero lo que no tiene nota.
+            if is_closed(job) or job.archived or (self.checker and not is_available(job)):
+                continue
+            if outside_experience(job_years(job), settings.min_offer_experience, settings.max_offer_experience):
+                continue
+            # Cambiar la configuración no repite el análisis; cambiar de CV, solo si pides volver a analizar.
+            content_hash = _hash({"title": job.title, "company": job.company, "description": job.description, "url": job.canonical_url})
+            old_cv = do_reanalyze and self.profile_key and job.analysis_hash != self.profile_key
+            if job.analysis and job.content_hash == content_hash and not job.analysis.get("details_pending") and not old_cv:
+                stats["cached"] += 1
+                continue
+            if not self.analyzer:
+                continue
+            late = late or self.clock() - started > MAX_SECONDS
+            if late or failures >= MAX_FAILURES:
+                waiting += 1
+                continue
+            try:
+                result = self.analyzer(job, settings)
+                fresh = result.model_dump() if hasattr(result, "model_dump") else dict(result)
+                # Conserva lo que generaron versiones anteriores, como cartas ya escritas.
+                analysis = {**(job.analysis or {}), **fresh}
+                self.repo.save_analysis_cache(job.id, content_hash, self.profile_key or "", analysis)
+                stats["analyzed"] += 1
+                failures = failures + 1 if fresh.get("details_pending") else 0
+            except GeminiExhausted as exc:
+                failures = MAX_FAILURES
+                waiting += 1
+                errors.append(str(exc))
+            except Exception as exc:
+                failures += 1
+                errors.append(f"{job.canonical_url}: {exc}")
+            if limit and stats["analyzed"] >= limit:
+                break
+        if waiting:
+            reason = "Se acabó el tiempo" if late else "Gemini ha dejado de responder"
+            errors.append(f"{reason}: {waiting} ofertas esperan a la próxima búsqueda")
 
     @staticmethod
     def _normalize(item: dict[str, Any]) -> Job:
@@ -486,8 +536,7 @@ def main() -> dict[str, int]:
         client,
         user_id,
         scrapers=role_scrapers,
-        analyzer=lambda job, config: analyze_job(gemini, cv_text, job, config),
-        cv_loader=load_cv,
+        analyzer=lambda job, config: analyze_job(gemini, text, job, config),
         off_profile=lambda titles: gemini.off_profile_titles(profession, titles),
         profile_key=_hash(text),
         checker=check_jobs,

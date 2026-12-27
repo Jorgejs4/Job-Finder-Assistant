@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import time
-from typing import Any, TypeVar
+from typing import Any, Iterable, TypeVar
 
+import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -80,14 +81,8 @@ class NotionConnection(_Record):
     access_token: str | None = None
 
 
-class CachedAnalysis(BaseModel):
-    job_id: str
-    content_hash: str
-    analysis_hash: str
-    analysis: dict[str, Any] | None = None
-
-
 T = TypeVar("T", bound=BaseModel)
+RUN_LIMIT = timedelta(hours=2, minutes=10)  # Actions corta a las dos horas: pasado esto, una búsqueda abierta es que murió.
 
 
 class TenantRepository:
@@ -126,7 +121,9 @@ class TenantRepository:
                 # the same request before failing the whole tenant run.
                 code = str(getattr(exc, "code", "") or "")
                 detail = str(exc)
-                if code == "PGRST303" or "JWT issued at future" in detail:
+                # Un corte de red o un 5xx de la pasarela tampoco debe tirar una búsqueda de media hora.
+                passing = isinstance(exc, httpx.TransportError) or code in ("502", "503", "504")
+                if passing or code == "PGRST303" or "JWT issued at future" in detail:
                     if attempt < 2:
                         time.sleep(3 * (attempt + 1))
                         continue
@@ -137,6 +134,8 @@ class TenantRepository:
         """Read all rows despite Supabase/PostgREST's default 1000-row limit."""
         rows: list[dict[str, Any]] = []
         start = 0
+        if hasattr(query, "order"):  # Sin orden fijo, entre página y página se repiten filas y se pierden otras.
+            query = query.order("id")
         while True:
             # Lightweight test doubles and compatible clients may not expose
             # PostgREST's range() helper; their execute() result is already
@@ -204,7 +203,8 @@ class TenantRepository:
         rows = self._execute(self._query("jobs").eq("id", str(job_id)), "leer job")
         return self._one(rows, Job)
 
-    def upsert_job(self, job: Job | dict[str, Any]) -> Job:
+    def upsert_job(self, job: Job | dict[str, Any], known: dict[str, Job] | None = None) -> Job:
+        """Con `known` (enlace -> oferta guardada) no hace falta preguntar si ya existía."""
         model = job if isinstance(job, Job) else Job.model_validate(job)
         payload = self._owned_payload(model)
         # Scrapers can enrich a listing with source-specific fields
@@ -218,7 +218,7 @@ class TenantRepository:
             "archived", "archive_reason", "content_hash", "analysis_hash",
             "analysis", "raw_data", "missing_streak", "sync_status",
             "invalidated_at", "invalid_reason", "last_seen_at", "profile_key",
-            "salary_min", "salary_max",
+            "salary_min", "salary_max", "is_remote",
         }
         raw_data = dict(payload.get("raw_data") or {})
         for key in list(payload):
@@ -228,10 +228,13 @@ class TenantRepository:
         # The natural key owns the upsert. Never let an incoming primary key
         # target a row that belongs to another tenant.
         payload.pop("id", None)
-        existing = self._execute(
-            self._query("jobs").eq("canonical_url", model.canonical_url).limit(1),
-            "buscar job existente",
-        )
+        if known is None:
+            existing = self._execute(
+                self._query("jobs").eq("canonical_url", model.canonical_url).limit(1),
+                "buscar job existente",
+            )
+        else:
+            existing = [known[model.canonical_url].model_dump()] if model.canonical_url in known else []
         if existing:
             # Scraper observations must not reset user-owned state or a prior
             # analysis. Those fields are changed only by explicit operations.
@@ -259,31 +262,30 @@ class TenantRepository:
         rows = self._execute(self._query("base_cvs").eq("status", "confirmed").limit(1), "leer CV confirmado")
         return (rows[0].get("content") or None) if rows else None
 
-    def update_jobs(self, job_ids: list[str], updates: dict[str, Any], *, chunk: int = 100) -> None:
+    def update_jobs(self, job_ids: list[str], updates: dict[str, Any], *, chunk: int = 100, only_new: bool = False) -> None:
         """El mismo cambio para muchas ofertas."""
         if "user_id" in updates:
             raise TenantOwnershipError("user_id no se puede modificar desde el repositorio.")
         for start in range(0, len(job_ids), chunk):
-            self._execute(
-                self.client.table("jobs").update(updates).eq("user_id", self.user_id).in_("id", job_ids[start:start + chunk]),
-                "actualizar jobs",
-            )
+            query = self.client.table("jobs").update(updates).eq("user_id", self.user_id).in_("id", job_ids[start:start + chunk])
+            self._execute(query.eq("status", "Nuevo") if only_new else query, "actualizar jobs")
 
-    def mark_missing(self, observed_urls: set[str], completed_sources: set[str]) -> int:
+    def mark_missing(self, observed_urls: set[str], completed_sources: set[str], jobs: Iterable[Job] | None = None) -> int:
         """Record absence only for sources whose complete query succeeded."""
         if not completed_sources:
             return 0
-        streaks: dict[int, list[str]] = {}
-        for job in self.list_jobs(include_archived=True):
+        gone: list[Job] = []
+        for job in self.list_jobs(include_archived=True) if jobs is None else jobs:
             source_family = job.source.split("/", 1)[0]
             if source_family not in completed_sources or job.canonical_url in observed_urls:
                 continue
-            if job.sync_status in ("invalidated_by_user", "closed"):
-                continue
-            streaks.setdefault(job.missing_streak + 1, []).append(job.id)
-        for streak, ids in streaks.items():
-            self.update_jobs(ids, {"missing_streak": streak, "sync_status": "missing"})
-        return sum(map(len, streaks.values()))
+            # Las que ya faltaban no cambian: reescribirlas eran miles de filas en cada búsqueda.
+            if job.sync_status not in ("invalidated_by_user", "closed", "missing"):
+                gone.append(job)
+        self.update_jobs([job.id for job in gone], {"missing_streak": 1, "sync_status": "missing"})
+        for job in gone:
+            job.missing_streak, job.sync_status = 1, "missing"
+        return len(gone)
 
     def update_job(self, job_id: str, updates: dict[str, Any]) -> Job:
         if "user_id" in updates:
@@ -305,22 +307,6 @@ class TenantRepository:
     def _missing(self, kind: str, object_id: Any):
         raise TenantOwnershipError(f"{kind} {object_id} no existe o no pertenece al usuario actual.")
 
-    def get_cached_analysis(self, content_hash: str, analysis_hash: str) -> CachedAnalysis | None:
-        query = self._query("jobs").eq("content_hash", content_hash).eq("analysis_hash", analysis_hash).limit(1)
-        rows = self._execute(query, "leer caché de análisis")
-        if not rows:
-            return None
-        row = rows[0]
-        return CachedAnalysis(
-            job_id=str(row["id"]),
-            content_hash=str(row.get("content_hash", "")),
-            analysis_hash=str(row.get("analysis_hash", "")),
-            analysis=row.get("analysis"),
-        )
-
-    # Alias that reads naturally at call sites.
-    find_cached_analysis = get_cached_analysis
-
     def save_analysis_cache(
         self, job_id: str, content_hash: str, analysis_hash: str, analysis: dict[str, Any]
     ) -> Job:
@@ -339,6 +325,13 @@ class TenantRepository:
             "crear ejecución",
         )
         return self._one(rows, JobRun) or JobRun.model_validate(payload)
+
+    def close_dead_runs(self) -> None:
+        """Una búsqueda que Actions cortó no pudo despedirse: seguiría «en marcha» para siempre."""
+        limit = datetime.now(timezone.utc) - RUN_LIMIT
+        for run in self.list_runs():
+            if run.status == "running" and run.started_at and datetime.fromisoformat(run.started_at.replace("Z", "+00:00")) < limit:
+                self.finish_run(run.id, status="failed", errors=[*run.errors, "Se cortó antes de terminar"])
 
     def list_runs(self) -> list[JobRun]:
         return [JobRun.model_validate(row) for row in self._execute_paged(self._query("job_runs"), "listar ejecuciones")]
@@ -374,20 +367,17 @@ class TenantRepository:
     def attach_jobs_to_run(self, run_id: str, job_ids: list[str]) -> int:
         if not self.get_run(run_id):
             raise TenantOwnershipError(f"La ejecución {run_id} no pertenece al usuario actual.")
-        rows = []
-        for job_id in dict.fromkeys(str(value) for value in job_ids):
-            if not self.get_job(job_id):
-                raise TenantOwnershipError(f"El job {job_id} no pertenece al usuario actual.")
-            rows.append({"user_id": self.user_id, "run_id": str(run_id), "job_id": job_id})
+        # La clave (user_id, job_id) de la tabla rechaza las ofertas de otro usuario.
+        rows = [{"user_id": self.user_id, "run_id": str(run_id), "job_id": job_id} for job_id in dict.fromkeys(map(str, job_ids))]
         if not rows:
             return 0
         self._execute(self.client.table("run_jobs").upsert(rows, on_conflict="user_id,run_id,job_id"), "vincular jobs")
         return len(rows)
 
-    def sync_jobs(self, run_id: str, jobs: list[Job | dict[str, Any]]) -> list[Job]:
+    def sync_jobs(self, run_id: str, jobs: list[Job | dict[str, Any]], known: dict[str, Job] | None = None) -> list[Job]:
         if not self.get_run(run_id):
             raise TenantOwnershipError(f"La ejecución {run_id} no pertenece al usuario actual.")
-        saved = [self.upsert_job(job) for job in jobs]
+        saved = [self.upsert_job(job, known) for job in jobs]
         self.attach_jobs_to_run(run_id, [job.id for job in saved if job.id])
         return saved
 

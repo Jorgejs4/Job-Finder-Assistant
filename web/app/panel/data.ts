@@ -46,7 +46,9 @@ export function usePanel() {
   const workflow = panel?.workflow;
   const range = useMemo<Range>(() => {
     const years = (key: "min_offer_experience" | "max_offer_experience") => workflowConfigSchema.shape[key].safeParse(workflow?.[key] ?? null).data ?? null;
-    return { min: years("min_offer_experience"), max: years("max_offer_experience") };
+    // Sin guardar vale el mínimo por defecto del esquema; null es que no quieres mínimo.
+    const minSalary = workflowConfigSchema.shape.min_salary.safeParse(workflow?.min_salary).data ?? null;
+    return { min: years("min_offer_experience"), max: years("max_offer_experience"), minSalary };
   }, [workflow]);
 
   // La oferta que abres se comprueba siempre. Al entrar se comprueba en su portal lo primero de la lista; al quitar una cerrada, sube otra y se comprueba también.

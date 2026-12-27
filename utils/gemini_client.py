@@ -1,9 +1,25 @@
 import json
+import math
+import re
 import threading
+import time
 import google.generativeai as genai
 from pydantic import BaseModel, Field
 from typing import List, Optional
 import config
+
+
+MAX_QUOTA_WAIT = 180  # Segundos que una llamada espera, en total, a que se recupere la cuota por minuto.
+
+
+class GeminiExhausted(RuntimeError):
+    """No queda cuota hasta mañana: insistir solo gasta tiempo."""
+
+
+def quota_wait(error: str) -> tuple[bool, float]:
+    """Si se ha gastado la cuota diaria y, si no, los segundos que Google pide esperar."""
+    delay = re.search(r"retry_delay\s*\{\s*seconds:\s*(\d+)", error) or re.search(r"retry in ([\d.]+)\s*s", error)
+    return "PerDay" in error, float(delay.group(1)) + 1 if delay else 30.0
 
 
 class KeyPool:
@@ -14,6 +30,7 @@ class KeyPool:
         self._index = 0
         self._lock = threading.Lock()
         self._exhausted = False
+        self._free_at = [0.0] * len(self._keys)  # Cuándo vuelve a servir cada clave; infinito: hoy ya no.
         self._configure()
 
     def _mask_key(self, key: str) -> str:
@@ -40,6 +57,22 @@ class KeyPool:
             self._index = next_index
             self._configure()
             return True
+
+    def limit(self, seconds: float | None) -> float | None:
+        """Aparta la clave en uso esos segundos (None: hasta mañana) y pasa a la que antes quede libre.
+
+        Devuelve cuánto hay que esperar por ella, o None si no queda ninguna.
+        """
+        with self._lock:
+            now = time.monotonic()
+            self._free_at[self._index] = math.inf if seconds is None else now + seconds
+            self._index = min(range(len(self._keys)), key=self._free_at.__getitem__)
+            free_at = self._free_at[self._index]
+            if free_at == math.inf:
+                self._exhausted = True
+                return None
+            self._configure()
+            return max(0.0, free_at - now)
 
     @property
     def exhausted(self) -> bool:
@@ -228,59 +261,51 @@ class GeminiClient:
 
     def _generate_with_retry(self, prompt: str, schema, max_retries: int = 3) -> str:
         """
-        Realiza la llamada a la API de Gemini con reintentos.
-        Ante un 429 cambia de clave antes de reintentar. Esto permite aprovechar
-        claves asociadas a proyectos distintos; si comparten proyecto, Gemini
-        puede seguir aplicando la misma cuota.
+        Llama a Gemini con reintentos. Ante un 429 espera lo que Google pide o usa otra clave;
+        la que ha gastado su cuota diaria no se vuelve a probar.
         """
         import time
-        from google.api_core.exceptions import ResourceExhausted
+        from google.api_core.exceptions import GatewayTimeout, InternalServerError, ResourceExhausted, ServiceUnavailable
         from pydantic import ValidationError
-        
+
         generation_config = genai.GenerationConfig(
             response_mime_type="application/json",
             response_schema=schema,
             temperature=0.2
         )
-        
-        last_error = None
-        # Los límites RPM/TPM pueden tardar más de un minuto en recuperarse.
-        max_attempts = max(max_retries, 4)
-        for attempt in range(max_attempts):
+
+        last_error, failures, waited = "", 0, 0.0
+        while failures < max_retries:
             try:
                 response = self.model.generate_content(
                     prompt,
                     generation_config=generation_config,
-                    request_options={"timeout": 90},
+                    request_options={"timeout": 60},
                 )
                 text = response.text
                 # Validar que el JSON es parseable y completo
                 data = json.loads(text)
                 schema(**data)  # Pydantic validation
                 return text
-            except ResourceExhausted:
-                last_error = "429 RESOURCE_EXHAUSTED (límite del proyecto)"
-                rotated = self._on_429()
-                wait_time = 5 if rotated else min(15 * (2 ** attempt), 60)
-                action = (
-                    f"cambiando a key #{self.key_pool.active_index + 1}"
-                    if rotated else "sin más keys disponibles"
-                )
-                print(
-                    f"\n[Gemini] 429 temporal (RPM/TPM/RPD o capacidad del proyecto); "
-                    f"{action}. Reintentando en {wait_time}s "
-                    f"({attempt + 1}/{max_attempts})"
-                )
+            except ResourceExhausted as exc:
+                daily, seconds = quota_wait(str(exc))
+                wait_time = self.key_pool.limit(None if daily else seconds)
+                if wait_time is None:
+                    raise GeminiExhausted("Gemini ha agotado la cuota diaria de todas las claves") from None
+                self.model = genai.GenerativeModel(self.model_name)
+                waited += wait_time
+                if waited > MAX_QUOTA_WAIT:
+                    raise RuntimeError("Gemini límite temporal: 429 RESOURCE_EXHAUSTED (límite del proyecto)") from None
+            except (json.JSONDecodeError, ValidationError) as exc:
+                failures += 1
+                last_error, wait_time = str(exc)[:100], 3 * failures
+            except (GatewayTimeout, InternalServerError, ServiceUnavailable) as exc:
+                failures += 1
+                last_error, wait_time = str(exc)[:100], 5 * failures
+            if failures < max_retries:
                 time.sleep(wait_time)
-            except (json.JSONDecodeError, ValidationError) as e:
-                last_error = str(e)[:100]
-                wait_time = min(3 * (attempt + 1), 15)
-                print(f"\n[Gemini] Respuesta incompleta/inválida. Reintentando en {wait_time}s... (attempt {attempt+1}/{max_retries})")
-                time.sleep(wait_time)
-            except Exception as e:
-                raise e
-                
-        raise RuntimeError(f"Gemini límite temporal tras {max_attempts} intentos: {last_error}")
+
+        raise RuntimeError(f"Gemini no ha respondido bien tras {max_retries} intentos: {last_error}")
 
     def analyze_cv(self, cv_text: str) -> ProfileAnalysis:
         """
@@ -427,6 +452,8 @@ class GeminiClient:
         1. MATCH_SCORE: Puntuación de compatibilidad (0-100). Si el puesto no tiene relación con la profesión del candidato, pon por debajo de 10.
         2. TECH_STACK: Tecnologías y herramientas requeridas en la oferta. Extrae tecnologías reales del texto.
         3. WORK_MODE: Modalidad exacta: {mode_values}.
+
+        {f"El candidato dice tener {experience_hint} años de experiencia." if experience_hint else ""}
 
         Currículum del candidato:
         ---

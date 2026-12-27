@@ -16,11 +16,8 @@ export const workflowConfigSchema = z.object({
   jobspy_sites: words.refine((list) => list.length <= 10, "Máximo 10 portales").default(["indeed"]),
   headless: z.boolean().default(false),
   max_gemini_jobs: z.number().int().min(0).max(2000).default(0),
-  workers: z.number().int().min(1).max(20).default(3),
-  rate_limit_seconds: z.number().min(0).max(600).default(6),
   schedule_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Usa el formato HH:MM").default("07:00"),
   frequency_hours: z.number().int().min(1).max(168).default(12),
   reanalysis_limit: z.number().int().min(0).max(2000).default(0),
-  reanalysis_workers: z.number().int().min(1).max(20).default(1),
 }).refine(({ min_offer_experience: min, max_offer_experience: max }) => min === null || max === null || min <= max, "La experiencia mínima no puede ser mayor que la máxima");
 export type WorkflowConfig = z.infer<typeof workflowConfigSchema>;

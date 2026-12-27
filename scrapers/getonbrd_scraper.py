@@ -1,124 +1,87 @@
-import re
 import json
-from typing import List, Dict, Any
+import unicodedata
+from datetime import datetime, timezone
+from typing import Any, Dict, List
+
+import httpx
 from bs4 import BeautifulSoup
-from scrapers.base_scraper import BaseScraper
+
 import config
+from scrapers.base_scraper import BaseScraper
+
+# Zonas desde las que se puede aceptar un teletrabajo limitado: el buscador entero trabaja con España.
+HOME = ("espana", "spain", "europa", "europe")
+TEXTS = ("projects", "functions", "description", "desirable", "benefits")
+
+
+def _plain(text: str) -> str:
+    decomposed = unicodedata.normalize("NFD", text.lower())
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
 
 
 class GetOnBoardScraper(BaseScraper):
+    """Lee la API pública de GetOnBoard, que da cada oferta con su texto, su empresa y su lugar.
+
+    Entrega la categoría entera, sin buscar por puesto ni por lugar: se lee una vez y las ofertas que
+    no se pueden aceptar desde los lugares elegidos salen marcadas con `elsewhere`.
     """
-    Scraper de GetOnBoard (getonbrd.com) — LATAM tech jobs vía HTML.
-    Busca trabajos remotos de programación.
-    """
+
     portals = ["GetOnBoard"]
+    URL = f"https://www.getonbrd.com/api/v0/categories/{config.GETONBRD_CATEGORY}/jobs"
+    EXPAND = json.dumps(["company", "location_cities", "location_regions", "location_tenants"])
+    MAX_PAGES = 10
 
-    BASE_URL = "https://www.getonbrd.com/jobs/programming"
-    MAX_RESULTS = config.MAX_JOBS_PER_SCRAPER
+    def __init__(self):
+        super().__init__()
+        self._read = False
 
-    def _detail_description(self, url: str, fallback: str) -> str:
-        html = self._fetch(url) or self.get_html(url)
-        if not html: return fallback
-        soup = BeautifulSoup(html, "html.parser")
-        node = soup.select_one(".job-description, .description, [class*='description'], main")
-        return node.get_text("\n", strip=True)[:12000] if node else fallback
+    def _page(self, number: int) -> Dict[str, Any]:
+        response = self.client.get(self.URL, params={"per_page": 100, "page": number, "expand": self.EXPAND})
+        return response.raise_for_status().json()
 
-    def _fetch(self, url: str) -> str:
-        """Fetch con curl_cffi."""
-        try:
-            from curl_cffi import requests as cffi_requests
-            headers = {
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
-            }
-            resp = cffi_requests.get(url, headers=headers, impersonate="chrome131", timeout=20)
-            if resp.status_code == 200:
-                return resp.text
-            print(f"[GetOnBoard] curl_cffi status {resp.status_code}")
-        except ImportError:
-            print("[GetOnBoard] curl_cffi no disponible")
-        except Exception as e:
-            print(f"[GetOnBoard] Error: {e}")
-        return ""
-
-    def _parse_job_card(self, card) -> dict:
-        """Parsea un link de trabajo de GetOnBoard."""
-        try:
-            href = card.get("href", "")
-            if not href or href.endswith("/programming") or href.endswith("/programacion"):
-                return None
-            if "/jobs/programming/" not in href and "/jobs/programacion/" not in href:
-                return None
-
-            text = card.get_text(separator="|", strip=True)
-            parts = [p.strip() for p in text.split("|") if p.strip()]
-
-            title = parts[0] if parts else ""
-            if not title or len(title) < 3:
-                return None
-
-            company = ""
-            location = ""
-            for p in parts[1:]:
-                if "·" in p:
-                    company, location = p.split("·", 1)
-                    company = company.strip()
-                    location = location.strip()
-                elif not company and len(p) < 60:
-                    company = p.strip()
-
-            if not href.startswith("http"):
-                href = "https://www.getonbrd.com" + href
-
-            description = self._detail_description(href, title)
-            return {
-                "title": title,
-                "company": company or "No especificada",
-                "location": location or "LATAM",
-                "link": href,
-                "description": description,
-                "date_posted": "Reciente",
-                "source": "GetOnBoard",
-            }
-        except Exception:
-            return None
+    def _format(self, item: Dict[str, Any], places: List[str]) -> Dict[str, Any]:
+        data = item["attributes"]
+        names = lambda key: [row["attributes"]["name"] for row in (data.get(key) or {}).get("data") or [] if row.get("attributes")]
+        remote = bool(data.get("remote"))
+        zones = names("location_regions") + names("location_tenants") + list(data.get("countries") or [])
+        cities, zones = names("location_cities"), [zone for zone in zones if _plain(zone) not in ("remote", "remoto")]
+        area = ", ".join(dict.fromkeys(zones))
+        # «fully_remote» se puede hacer desde cualquier país; «remote_local», solo desde los suyos.
+        anywhere = remote and (data.get("remote_modality") == "fully_remote" or not zones)
+        spots = _plain(" ".join(cities + zones))
+        wanted = [*places, *HOME] if remote else places
+        head = "Remoto" if remote else ", ".join(cities)
+        company = ((data.get("company") or {}).get("data") or {}).get("attributes") or {}
+        published = data.get("published_at")
+        return {
+            "title": data["title"],
+            "company": company.get("name") or "No especificada",
+            "location": f"{head} ({area})" if head and area else head or area or "Sin indicar",
+            "link": item["links"]["public_url"],
+            "description": "\n\n".join(
+                BeautifulSoup(data[key], "html.parser").get_text("\n", strip=True) for key in TEXTS if data.get(key)
+            )[:12000],
+            "date_posted": datetime.fromtimestamp(published, timezone.utc).strftime("%Y-%m-%d") if published else "Reciente",
+            "source": "GetOnBoard",
+            "is_remote": remote,
+            "elsewhere": not anywhere and not any(place in spots for place in wanted),
+        }
 
     def scrape_jobs(self, search_query: str, locations: List[str]) -> List[Dict[str, Any]]:
-        print(f"[GetOnBoard] Buscando ofertas para '{search_query}'...")
-        jobs = []
-
-        html = self._fetch(self.BASE_URL)
-        if not html:
-            html = self.get_html(self.BASE_URL)
-
-        if not html:
-            print("[GetOnBoard] No se pudo obtener HTML")
+        if self._read:
             return []
-
-        soup = BeautifulSoup(html, "html.parser")
-
-        # Buscar links de trabajos de programación
-        cards = soup.select("a[href*='/jobs/programming/'], a[href*='/jobs/programacion/']")
-        seen = set()
-        parsed = []
-
-        for card in cards:
-            result = self._parse_job_card(card)
-            if result and result["link"] not in seen:
-                seen.add(result["link"])
-                parsed.append(result)
-
-        # Filtrar por query si se proporciona
-        if search_query:
-            query_lower = search_query.lower()
-            query_words = query_lower.split()
-            filtered = []
-            for job in parsed:
-                title_lower = job["title"].lower()
-                desc_lower = job.get("description", "").lower()
-                if any(w in title_lower or w in desc_lower for w in query_words):
-                    filtered.append(job)
-            parsed = filtered
-
-        print(f"[GetOnBoard] {len(parsed)} ofertas encontradas")
-        return parsed[:self.MAX_RESULTS]
+        self._read = True
+        places = [_plain(config.LOCATION_ALIASES.get(place.lower().strip(), place).strip()) for place in locations or ["España"]]
+        jobs: List[Dict[str, Any]] = []
+        number = total = 1
+        try:
+            while number <= min(total, self.MAX_PAGES):
+                page = self._page(number)
+                jobs += [self._format(item, places) for item in page["data"]]
+                total = page["meta"]["total_pages"]
+                number += 1
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            self.problem = f"error de conexión: {type(exc).__name__}" if isinstance(exc, httpx.HTTPError) else "la API ha cambiado de formato"
+            self.blocked["GetOnBoard"] = self.problem
+        print(f"[GetOnBoard] {len(jobs)} ofertas")
+        return jobs

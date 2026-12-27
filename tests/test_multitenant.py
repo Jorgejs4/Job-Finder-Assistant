@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from utils.cv_storage import CVStorage, CVStorageError
-from utils.tenant_repository import TenantOwnershipError, TenantRepository
+from utils.tenant_repository import TenantRepository
 
 
 class FakeQuery:
@@ -78,28 +78,6 @@ def test_repository_does_not_read_another_tenant_and_always_filters_owner():
     first.upsert_job({"canonical_url": "https://example.test/job", "title": "A"})
     assert second.list_jobs() == []
     assert first.list_jobs()[0].title == "A"
-
-
-def test_cache_requires_both_hashes_and_is_tenant_scoped():
-    client = FakeClient()
-    repo = TenantRepository(client, "user-a")
-    saved = repo.upsert_job({"canonical_url": "url", "content_hash": "content", "analysis_hash": "prompt", "analysis": {"score": 90}})
-    cached = repo.get_cached_analysis("content", "prompt")
-    assert cached and cached.job_id == saved.id and cached.analysis == {"score": 90}
-    repo.save_analysis_cache(saved.id, "content", "prompt", {"score": 95})
-    assert repo.get_cached_analysis("content", "prompt").analysis == {"score": 95}
-    assert repo.get_cached_analysis("content", "other") is None
-    assert TenantRepository(client, "user-b").get_cached_analysis("content", "prompt") is None
-
-
-def test_attach_jobs_rejects_cross_tenant_job():
-    client = FakeClient()
-    owner = TenantRepository(client, "user-a")
-    other = TenantRepository(client, "user-b")
-    run = owner.create_run({"run_key": "run-1"})
-    job = other.upsert_job({"canonical_url": "url"})
-    with pytest.raises(TenantOwnershipError):
-        owner.attach_jobs_to_run(run.id, [job.id])
 
 
 class FakeBucket:

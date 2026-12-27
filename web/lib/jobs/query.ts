@@ -8,16 +8,19 @@ export type View = "active" | "unanalyzed" | "archived";
 
 export const normalize = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 
-/** Años de experiencia que pueden pedir las ofertas; null es sin límite. */
-export type Range = { min: number | null; max: number | null };
-export const ANY_RANGE: Range = { min: null, max: null };
+/** Años de experiencia que pueden pedir las ofertas y sueldo anual mínimo; null es sin límite. */
+export type Range = { min: number | null; max: number | null; minSalary: number | null };
+export const ANY_RANGE: Range = { min: null, max: null, minSalary: null };
 
 /** Admite solicitudes, confirmado hace poco en su portal. */
 const isOpen = (job: Job, now: number) => !job.closed && Date.parse(job.lastSeen) >= now - FRESH_DAYS * 86_400_000;
 
-/** Sigue abierta y pide la experiencia que buscas. Lo que la oferta no dice no la oculta. */
+/** Solo cuenta un sueldo publicado, y por su tope: una estimación no descarta nada. */
+const paysLess = (job: Job, min: number | null) => min !== null && !job.salaryEstimated && job.salary > 0 && (job.salaryMax || job.salary) < min;
+
+/** Sigue abierta, pide la experiencia que buscas y no publica menos de tu mínimo. Lo que la oferta no dice no la oculta. */
 export function visible(job: Job, range: Range, now = Date.now()): boolean {
-  if (!isOpen(job, now)) return false;
+  if (!isOpen(job, now) || paysLess(job, range.minSalary)) return false;
   return job.experience === null || ((range.min === null || job.experience >= range.min) && (range.max === null || job.experience <= range.max));
 }
 

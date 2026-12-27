@@ -3,6 +3,7 @@ import { workflowConfigSchema } from "../workflow-config";
 import { archiveReason, planRefilter, workMode, type RuleInput } from "./archive-rules";
 import { checkOffer, classify, isCheckable } from "./availability";
 import { ANY_RANGE, countBy, daysSince, inView, median, NO_FILTERS, queryJobs, skillDemand, toCheck, toCsv } from "./query";
+import { isRunning, RUN_LIMIT_MS } from "./runs";
 import { parseSalary, toJob, type Job } from "./types";
 
 const job = (extra: Partial<Job>): Job => ({ id: "1", title: "Backend", company: "Acme", location: "Sevilla", source: "Indeed", status: "Nuevo", archived: false, archiveReason: "", createdAt: "2026-12-01", score: 50, mode: "Remoto", salary: 30000, salaryMax: 0, salaryEstimated: false, tech: [], experience: null, closed: false, lastSeen: new Date().toISOString(), ...extra });
@@ -55,9 +56,16 @@ describe("ofertas disponibles", () => {
     expect([shown({ closed: true, status: "Aplicado" }), shown({ status: "Aplicado" }), shown({ closed: true, archived: true }, "archived")]).toEqual([false, true, true]);
   });
   it("respeta el rango de experiencia y enseña lo que no lo dice", () => {
-    const shown = (experience: number | null) => inView(job({ experience }), "active", { min: 1, max: 3 });
+    const shown = (experience: number | null) => inView(job({ experience }), "active", { ...ANY_RANGE, min: 1, max: 3 });
     expect([null, 0, 1, 3, 4].map(shown)).toEqual([true, false, true, true, false]);
     expect(inView(job({ experience: 15 }), "active", ANY_RANGE)).toBe(true);
+  });
+  it("oculta solo el sueldo publicado cuyo tope no llega al mínimo, y nunca una candidatura", () => {
+    const shown = (extra: Partial<Job>) => inView(job(extra), "active", { ...ANY_RANGE, minSalary: 30000 });
+    expect([shown({ salary: 25000 }), shown({ salary: 25000, salaryMax: 29000 }), shown({ salary: 30000 }), shown({ salary: 25000, salaryMax: 35000 }), shown({ salary: 0 }), shown({ salary: 25000, salaryEstimated: true })])
+      .toEqual([false, false, true, true, true, true]);
+    expect(shown({ salary: 25000, status: "Aplicado" })).toBe(true);
+    expect(inView(job({ salary: 1000 }), "active", ANY_RANGE)).toBe(true);
   });
   it("lee experiencia y cierre de la base de datos", () => {
     expect(toJob({ id: "a", years: 0, stated_years: 5 }).experience).toBe(0);
@@ -106,7 +114,19 @@ describe("reglas de archivado", () => {
   });
 });
 
+describe("búsquedas en marcha", () => {
+  it("solo cuenta una ejecución abierta que aún puede estar corriendo", () => {
+    const now = Date.parse("2026-12-01T12:00:00Z"), run = (status: string, age: number) => isRunning({ status, started_at: new Date(now - age).toISOString() }, now);
+    expect([run("running", 0), run("running", RUN_LIMIT_MS - 1), run("running", RUN_LIMIT_MS), run("completed", 0), run("failed", 0)]).toEqual([true, true, false, false, false]);
+  });
+});
+
 describe("configuración", () => {
+  it("acepta configuraciones guardadas con ajustes que ya no existen y los descarta", () => {
+    const parsed = workflowConfigSchema.parse({ workers: 5, rate_limit_seconds: 2, reanalysis_workers: 4, frequency_hours: 24 });
+    expect(parsed.frequency_hours).toBe(24);
+    for (const key of ["workers", "rate_limit_seconds", "reanalysis_workers"]) expect(parsed).not.toHaveProperty(key);
+  });
   it("rellena valores y rechaza lo que el buscador no aceptaría", () => {
     expect(workflowConfigSchema.parse({ locations: ["Sevilla", "Sevilla"] })).toMatchObject({ locations: ["Sevilla"], frequency_hours: 12 });
     for (const bad of [{ locations: [] }, { schedule_time: "25:00" }, { frequency_hours: 0 }, { max_jobs_per_scraper: 5000 }, { min_offer_experience: 5, max_offer_experience: 2 }, { max_offer_experience: 21 }]) expect(workflowConfigSchema.safeParse(bad).success).toBe(false);
