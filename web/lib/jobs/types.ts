@@ -1,3 +1,5 @@
+import { CHECKED_SOURCES } from "./availability";
+
 /** Fases de una candidatura, en orden. «Nuevo» significa que aún no has decidido nada. */
 export const STATUSES = ["Nuevo", "Interesado", "Aplicado", "Entrevista", "Oferta", "Rechazado"] as const;
 export type Status = (typeof STATUSES)[number];
@@ -44,7 +46,8 @@ export function toJob(row: any): Job {
     salaryEstimated: stated ? false : direct ? row.is_estimate === true : true,
     tech: Array.isArray(row.tech) ? row.tech.map(String) : [],
     experience: [row.years, row.stated_years].find((value) => typeof value === "number" && value >= 0) ?? null,
-    closed: isClosed(row.sync_status), lastSeen: row.last_seen_at || "",
+    closed: isClosed(row.sync_status), // Donde no se puede abrir la oferta, dejar de salir en el buscador es la única señal de que se cerró.
+    lastSeen: row.sync_status === "missing" && !CHECKED_SOURCES.includes(cleanSource(row.source)) ? "" : row.last_seen_at || "",
   };
 }
 

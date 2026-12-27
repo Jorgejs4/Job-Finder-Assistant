@@ -12,23 +12,29 @@ export const normalize = (text: string) => text.normalize("NFD").replace(/\p{Dia
 export type Range = { min: number | null; max: number | null };
 export const ANY_RANGE: Range = { min: null, max: null };
 
+/** Admite solicitudes, confirmado hace poco en su portal. */
+const isOpen = (job: Job, now: number) => !job.closed && Date.parse(job.lastSeen) >= now - FRESH_DAYS * 86_400_000;
+
 /** Sigue abierta y pide la experiencia que buscas. Lo que la oferta no dice no la oculta. */
 export function visible(job: Job, range: Range, now = Date.now()): boolean {
-  if (job.closed || !(Date.parse(job.lastSeen) >= now - FRESH_DAYS * 86_400_000)) return false;
+  if (!isOpen(job, now)) return false;
   return job.experience === null || ((range.min === null || job.experience >= range.min) && (range.max === null || job.experience <= range.max));
 }
 
-/** Tus candidaturas se ven siempre, aunque la oferta se haya cerrado. */
+/** Tus candidaturas cerradas siguen en «Candidaturas»; aquí solo sale lo que admite solicitudes. */
 export function inView(job: Job, view: View, range: Range = ANY_RANGE, now = Date.now()): boolean {
   if (view === "archived") return job.archived;
-  return !job.archived && (view === "unanalyzed") === (job.score === null) && (job.status !== "Nuevo" || visible(job, range, now));
+  return !job.archived && (view === "unanalyzed") === (job.score === null) && (job.status === "Nuevo" ? visible(job, range, now) : isOpen(job, now));
 }
+
+/** Se puede abrir en su portal y hace rato que no se mira. */
+export const isStale = (job: Job, now = Date.now()) => CHECKED_SOURCES.includes(job.source) && !job.closed && !(Date.parse(job.lastSeen) > now - RECHECK_MS);
 
 const TOP = 30;
 /** De las primeras que vas a ver, las que conviene volver a comprobar en su portal. */
 export function toCheck(jobs: Job[], range: Range, tried: ReadonlySet<string>, now = Date.now()): string[] {
   return queryJobs(jobs, "active", NO_FILTERS, range, now).slice(0, TOP)
-    .filter((job) => CHECKED_SOURCES.includes(job.source) && !job.closed && !tried.has(job.id) && !(Date.parse(job.lastSeen) > now - RECHECK_MS)).map((job) => job.id);
+    .filter((job) => isStale(job, now) && !tried.has(job.id)).map((job) => job.id);
 }
 
 export function queryJobs(jobs: Job[], view: View, filters: Filters, range: Range = ANY_RANGE, now = Date.now()): Job[] {

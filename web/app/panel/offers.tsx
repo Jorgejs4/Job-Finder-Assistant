@@ -5,10 +5,10 @@ import { STATUSES, type Job, type Status } from "../../lib/jobs/types";
 import { day, euros, plural, type Application } from "./data";
 import Detail from "./detail";
 
-type Props = { view: View; jobs: Job[]; range: Range; loading: boolean; checking: boolean; applications: Record<string, Application>; update: (job: Job, patch: { status?: Status; archived?: boolean; interview_at?: string | null }) => Promise<boolean> };
+type Props = { view: View; jobs: Job[]; range: Range; loading: boolean; checking: boolean; onOpen: (id: string | null) => void; applications: Record<string, Application>; update: (job: Job, patch: { status?: Status; archived?: boolean; interview_at?: string | null }) => Promise<boolean> };
 const STEP = 50;
 
-export default function Offers({ view, jobs, range, loading, checking, applications, update }: Props) {
+export default function Offers({ view, jobs, range, loading, checking, onOpen, applications, update }: Props) {
   const [filters, setFilters] = useState<Filters>({ ...NO_FILTERS, sort: view === "active" ? "score" : "recent" });
   const [limit, setLimit] = useState(STEP), [selectedId, setSelectedId] = useState<string | null>(null);
   const list = useRef<HTMLUListElement>(null), more = useRef<HTMLButtonElement>(null);
@@ -19,6 +19,8 @@ export default function Offers({ view, jobs, range, loading, checking, applicati
   const selected = selectedId ? jobs.find((job) => job.id === selectedId) : undefined;
   const set = (patch: Partial<Filters>) => { setFilters((current) => ({ ...current, ...patch })); setLimit(STEP); list.current?.scrollTo(0, 0); };
   const filtered = Object.keys(NO_FILTERS).some((key) => key !== "sort" && filters[key as keyof Filters] !== NO_FILTERS[key as keyof Filters]);
+
+  useEffect(() => onOpen(selectedId), [selectedId, onOpen]);
 
   useEffect(() => {
     if (!more.current) return;

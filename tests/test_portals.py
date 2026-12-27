@@ -163,10 +163,10 @@ def test_linkedin_waits_and_goes_on_where_it_was(monkeypatch):
 def test_linkedin_waits_to_read_a_text_even_if_the_search_was_cut():
     portal, _, slept = linkedin()
     portal._stopped, portal._waits["search"] = True, 0
-    replies = [httpx.Response(429), httpx.Response(200, text='<div class="show-more-less-html__markup">Hola</div>'), httpx.Response(404)]
+    replies = [httpx.Response(429), httpx.Response(200, text='<a href="#apply"></a><div class="show-more-less-html__markup">Hola</div>'), httpx.Response(404)]
     portal.client = httpx.Client(transport=httpx.MockTransport(lambda _: replies.pop(0)))
-    assert portal.read_text("https://www.linkedin.com/jobs/view/1") == "Hola" and slept == [portal.COOLDOWN]
-    assert portal.read_text("https://www.linkedin.com/jobs/view/2") == "" and len(slept) == 1
+    assert portal.read_offer("https://www.linkedin.com/jobs/view/1") == ("Hola", "open") and slept == [portal.COOLDOWN]
+    assert portal.read_offer("https://www.linkedin.com/jobs/view/2") == ("", "closed") and len(slept) == 1
 
 
 def test_jobspy_gives_yearly_euros_and_says_who_blocked(monkeypatch):
@@ -208,7 +208,7 @@ def test_linkedin_offers_are_not_repeated_and_only_new_ones_are_read():
     TenantRepository(client, "u").upsert_job({"canonical_url": old, "title": "Dev", "source": "LinkedIn", "description": text})
     offers = [{"title": "Dev", "link": f"https://www.linkedin.com/jobs/view/{n}", "source": "LinkedIn", "description": "", "salary_min": 20000} for n in (111, 222, 333)]
     offers.append({"title": "Sin texto", "link": "https://x.test/1", "source": "InfoJobs", "description": ""})
-    worker = TenantWorker(client, "u", scrapers=[Fake("LinkedIn", offers)], read_text=lambda url: read.append(url) or ("" if "333" in url else text), sleep=lambda _: None)
+    worker = TenantWorker(client, "u", scrapers=[Fake("LinkedIn", offers)], read_offer=lambda url: read.append(url) or (("", "closed") if "333" in url else (text, "open")), sleep=lambda _: None)
     worker.run({"locations": ["Sevilla"]})
     saved = {job.canonical_url: job for job in TenantRepository(client, "u").list_jobs()}
     assert set(saved) == {old, "https://www.linkedin.com/jobs/view/222", "https://x.test/1"}

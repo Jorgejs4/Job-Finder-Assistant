@@ -6,6 +6,7 @@ from bs4 import BeautifulSoup
 
 import config
 from scrapers.base_scraper import BaseScraper, block_reason
+from worker.availability import classify
 
 
 class LinkedInScraper(BaseScraper):
@@ -13,7 +14,7 @@ class LinkedInScraper(BaseScraper):
 
     LinkedIn corta a quien pregunta deprisa: se piden pocas ofertas de cada puesto, para que haya
     de todos, y tras un corte se espera y se sigue donde iba. Gastadas las esperas, se deja hasta
-    la siguiente búsqueda. La lista no trae el texto de cada oferta: `read_text` lo lee aparte,
+    la siguiente búsqueda. La lista no trae el texto de cada oferta: `read_offer` lo lee aparte,
     para pedir solo el de las que interesan.
     """
 
@@ -77,15 +78,18 @@ class LinkedInScraper(BaseScraper):
         print(f"[LinkedIn] {len(jobs)} ofertas")
         return list(jobs.values())
 
-    def read_text(self, url: str) -> str:
-        """El texto de una oferta, o vacío si LinkedIn no lo da."""
+    def read_offer(self, url: str) -> tuple[str, str]:
+        """El texto de una oferta, vacío si LinkedIn no lo da, y si admite solicitudes (ver `classify`)."""
         try:
             response = self.client.get(url)
             while response.status_code == 429 and self._wait("text"):
                 response = self.client.get(url)
+            state = classify(response.status_code, str(response.url), response.text)
+            if state == "closed":
+                return "", state
             html = response.raise_for_status().text
         except httpx.HTTPError as exc:
             print(f"[LinkedIn] Oferta sin texto: {type(exc).__name__}")
-            return ""
+            return "", "unknown"
         node = BeautifulSoup(html, "html.parser").select_one(".show-more-less-html__markup, .description__text")
-        return node.get_text("\n", strip=True)[:12000] if node else ""
+        return (node.get_text("\n", strip=True)[:12000] if node else ""), state

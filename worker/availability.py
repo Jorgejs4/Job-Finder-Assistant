@@ -1,4 +1,8 @@
-"""Comprueba si una oferta sigue abierta en su portal. Mismas reglas que `web/lib/jobs/availability.ts`."""
+"""Comprueba si una oferta admite solicitudes en su portal. Mismas reglas que `web/lib/jobs/availability.ts`.
+
+En los portales de `PORTALS` solo cuenta como confirmación (`last_seen_at`) abrir la página de la oferta:
+los buscadores siguen listando ofertas ya cerradas. En los demás, que siga saliendo en la última búsqueda.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable
 from urllib.parse import urlsplit
 
-FRESH_DAYS = 7
+FRESH_DAYS = 2
 RECHECK_HOURS = 6
 # Portal: (segundos entre peticiones, máximo por búsqueda). Indeed e InfoJobs bloquean la comprobación.
 PORTALS = {
@@ -18,17 +22,21 @@ PORTALS = {
     "remotive.com": (1.0, 100),
 }
 CLOSED_TEXT = ("no longer accepting applications", "ya no se aceptan solicitudes", "closed-job__flavor")
+# El botón de solicitar de cada portal; no depende del idioma de la página.
+APPLY_MARKS = ("public_jobs_apply-link", 'href="#apply"', 'value="inscribirme a oferta"', "processapplyclick(this)")
 _HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
     "Accept-Language": "en",
 }
 MAX_BLOCKS = 3
+COOLDOWN = 90  # Segundos de espera cuando un portal pide ir más despacio.
+MAX_WAITS = 4
 
 
 def portal(url: str) -> str | None:
     parsed = urlsplit(url or "")
     host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https":
+    if parsed.scheme != "https" or ":" in parsed.netloc:
         return None
     return next((name for name in PORTALS if host == name or host.endswith(f".{name}")), None)
 
@@ -42,11 +50,13 @@ def classify(status: int, final_url: str, body: str) -> str:
     text = body.lower()
     if any(marker in text for marker in CLOSED_TEXT):
         return "closed"
-    return "open" if "jobposting" in text else "unknown"
+    return "open" if any(mark in text for mark in APPLY_MARKS) else "unknown"
 
 
 def is_available(job: Any, now: datetime | None = None) -> bool:
-    return not is_closed(job) and _seen(job) >= (now or datetime.now(timezone.utc)) - timedelta(days=FRESH_DAYS)
+    if is_closed(job) or (job.sync_status == "missing" and not portal(job.canonical_url)):
+        return False
+    return _seen(job) >= (now or datetime.now(timezone.utc)) - timedelta(days=FRESH_DAYS)
 
 
 def is_closed(job: Any) -> bool:
@@ -88,15 +98,20 @@ def check_jobs(
 
     def run(name: str) -> dict[str, str]:
         delay, limit = PORTALS[name]
-        # Primero lo que se está enseñando y después lo que mejor encaja.
-        queue = sorted(groups[name], key=lambda job: (not is_available(job), -score(job)))[:limit]
+        # Primero lo que se está enseñando, luego lo nuevo y después lo que mejor encaja.
+        queue = sorted(groups[name], key=lambda job: (not is_available(job), bool(job.last_seen_at), -score(job)))[:limit]
         states: dict[str, str] = {}
-        blocks = 0
+        blocks = waits = 0
         for index, job in enumerate(queue):
             if index:
                 sleep(delay)
             try:
-                state = classify(*fetch(job.canonical_url))
+                answer = fetch(job.canonical_url)
+                while answer[0] == 429 and waits < MAX_WAITS:
+                    waits += 1
+                    sleep(COOLDOWN)
+                    answer = fetch(job.canonical_url)
+                state = classify(*answer)
             except Exception:
                 state = "unknown"
             blocks = blocks + 1 if state == "unknown" else 0

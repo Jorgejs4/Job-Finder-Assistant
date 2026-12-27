@@ -19,8 +19,8 @@ export const POST = (request: Request) => userRoute(async (db, userId) => {
     if (matching.length) must(await db.from("jobs").update(updates).eq("user_id", userId).in("id", matching), "No se pudo guardar la comprobación.");
   };
   await Promise.all([
-    save("open", { sync_status: "active", last_seen_at: checkedAt }),
-    save("closed", { sync_status: "closed", invalidated_at: checkedAt, invalid_reason: "Ya no está en el portal" }),
+    save("open", { sync_status: "active", last_seen_at: checkedAt, invalidated_at: null, invalid_reason: null }),
+    save("closed", { sync_status: "closed", invalidated_at: checkedAt, invalid_reason: "Ya no admite solicitudes" }),
   ]);
   return { states, checkedAt };
 });

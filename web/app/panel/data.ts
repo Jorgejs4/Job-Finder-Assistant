@@ -4,7 +4,7 @@ import { api, json } from "../../lib/api";
 import { workflowConfigSchema } from "../../lib/workflow-config";
 import type { State } from "../../lib/jobs/availability";
 import { PARTS } from "../../lib/jobs/paging";
-import { toCheck, type Range } from "../../lib/jobs/query";
+import { isStale, toCheck, type Range } from "../../lib/jobs/query";
 import type { Job, Status } from "../../lib/jobs/types";
 
 export type Application = { since?: string | null; interview_at?: string | null };
@@ -49,21 +49,22 @@ export function usePanel() {
     return { min: years("min_offer_experience"), max: years("max_offer_experience") };
   }, [workflow]);
 
-  // Al abrir se comprueba en su portal lo primero de la lista; al quitar una cerrada, sube otra y se comprueba también.
-  const tried = useRef(new Set<string>()), [checking, setChecking] = useState(false);
+  // La oferta que abres se comprueba siempre. Al entrar se comprueba en su portal lo primero de la lista; al quitar una cerrada, sube otra y se comprueba también.
+  const tried = useRef(new Set<string>()), [checking, setChecking] = useState(false), [opened, setOpened] = useState<string | null>(null);
   useEffect(() => {
-    if (loading || checking || !panel || tried.current.size >= MAX_CHECKS) return;
-    const ids = toCheck(jobs, range, tried.current).slice(0, 10);
+    if (loading || checking || !panel) return;
+    const reading = jobs.filter((job) => job.id === opened && isStale(job) && !tried.current.has(job.id)).map((job) => job.id);
+    const ids = [...new Set([...reading, ...(tried.current.size < MAX_CHECKS ? toCheck(jobs, range, tried.current) : [])])].slice(0, 10);
     if (!ids.length) return;
     ids.forEach((id) => tried.current.add(id));
     setChecking(true);
     api<{ states: Record<string, State>; checkedAt: string }>("/api/jobs/check", json("POST", { ids }))
       .then(({ states, checkedAt }) => setJobs((all) => all.map((job) => states[job.id] === "closed" ? { ...job, closed: true } : states[job.id] === "open" ? { ...job, lastSeen: checkedAt } : job)))
-      .catch(() => { tried.current = new Set(Array.from({ length: MAX_CHECKS }, String)); }) // Sin comprobar, la lista sigue sirviendo.
+      .catch(() => { for (let i = 0; i < MAX_CHECKS; i++) tried.current.add(String(i)); }) // Sin comprobar, la lista sigue sirviendo.
       .finally(() => setChecking(false));
-  }, [jobs, range, panel, loading, checking]);
+  }, [jobs, range, panel, loading, checking, opened]);
 
-  return { jobs, panel, setPanel, loading, checking, range, error, setError, reload, update };
+  return { jobs, panel, setPanel, loading, checking, setOpened, range, error, setError, reload, update };
 }
 
 export const euros = (value: number) => `${value.toLocaleString("es-ES")} €`;

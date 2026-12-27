@@ -15,10 +15,11 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from utils.offer_rules import OFF_PROFILE_REASON, outside_experience, required_years
 from utils.tenant_repository import Job, JobRun, TenantRepository
 from utils.workflow_config import WorkflowConfig
-from worker.availability import check_jobs, is_available, is_closed
+from worker.availability import check_jobs, is_available, is_closed, portal as checked_portal
 from worker.private_logs import run_private, workflow_inputs
 
 
+MAX_FAILURES = 3  # Fallos seguidos de Gemini, que ya reintenta cada oferta, para dejar de insistir.
 MIN_TEXT = 200  # Con menos letras no es el texto de una oferta.
 MAX_TEXTS = 100  # Textos de LinkedIn que se leen por búsqueda; el resto entra en la siguiente.
 TEXT_PAUSE = 5.0
@@ -126,7 +127,7 @@ class TenantWorker:
         off_profile: Callable[[list[str]], set[int]] | None = None,
         profile_key: str | None = None,
         checker: Callable[[Iterable[Job]], dict[str, str]] | None = None,
-        read_text: Callable[[str], str] | None = None,
+        read_offer: Callable[[str], tuple[str, str]] | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ):
         self.repo = TenantRepository(client, user_id)
@@ -137,7 +138,7 @@ class TenantWorker:
         self.off_profile = off_profile
         self.profile_key = profile_key
         self.checker = checker
-        self.read_text = read_text
+        self.read_offer = read_offer
         self.sleep = sleep
 
     def _judge(self, jobs: list[Job], *, batch: int = 100) -> dict[int, bool]:
@@ -182,7 +183,7 @@ class TenantWorker:
         ready: list[Job] = []
         read = failed = 0
         for job in jobs:
-            if job.description or not self.read_text or not _identity(job.canonical_url).startswith("linkedin:"):
+            if job.description or not self.read_offer or not _identity(job.canonical_url).startswith("linkedin:"):
                 ready.append(job)
                 continue
             old = saved.get(job.canonical_url)
@@ -191,7 +192,14 @@ class TenantWorker:
                 if read:
                     self.sleep(TEXT_PAUSE)
                 read += 1
-                fresh = self.read_text(job.canonical_url)
+                fresh, state = self.read_offer(job.canonical_url)
+                if state == "closed":
+                    failed = 0
+                    if old:
+                        self.repo.update_jobs([old.id], self._closed())
+                    continue
+                if state == "open":
+                    job.last_seen_at = datetime.now(timezone.utc).isoformat()
                 failed = 0 if fresh else failed + 1
                 text = fresh or text
             if text or old:
@@ -199,6 +207,10 @@ class TenantWorker:
                 ready.append(job)
         print(f"[Textos] {read} leídos y {len(jobs) - len(ready)} ofertas aplazadas")
         return ready
+
+    @staticmethod
+    def _closed() -> dict[str, Any]:
+        return {"sync_status": "closed", "invalidated_at": datetime.now(timezone.utc).isoformat(), "invalid_reason": "Ya no admite solicitudes"}
 
     def _refresh_saved(self) -> None:
         """Comprueba qué sigue abierto y archiva lo guardado que es de otro sector."""
@@ -209,11 +221,11 @@ class TenantWorker:
         states = self.checker(jobs) if self.checker else {}
         opened = [job_id for job_id, state in states.items() if state == "open"]
         closed = [job_id for job_id, state in states.items() if state == "closed"]
-        self.repo.update_jobs(opened, {"sync_status": "active", "last_seen_at": now})
-        self.repo.update_jobs(closed, {"sync_status": "closed", "invalidated_at": now, "invalid_reason": "Ya no está en el portal"})
+        self.repo.update_jobs(opened, {"sync_status": "active", "last_seen_at": now, "invalidated_at": None, "invalid_reason": None})
+        self.repo.update_jobs(closed, self._closed())
         for job in jobs:
             if states.get(job.id) == "open":
-                job.last_seen_at = now
+                job.last_seen_at, job.sync_status = now, "active"
             elif states.get(job.id) == "closed":
                 job.sync_status = "closed"
         print(f"[Disponibilidad] {len(opened)} abiertas y {len(closed)} cerradas")
@@ -260,7 +272,7 @@ class TenantWorker:
                     collected.extend(results[: settings.max_jobs_per_scraper])
                     for item in results:
                         source = str(item.get("source", "")).split("/", 1)[0]
-                        if source:
+                        if source and not getattr(scraper, "blocked", None):  # A medias no se sabe qué falta.
                             completed_sources.add(source)
                         productive.add(str(item.get("source", "")))
                 except Exception as exc:
@@ -292,10 +304,11 @@ class TenantWorker:
 
         analyzed = 0
         cached = 0
+        failures = waiting = 0  # Fallos seguidos de Gemini y ofertas que se quedan esperando.
         limit = settings.reanalysis_limit if do_reanalyze else settings.max_gemini_jobs
         try:
             for job in saved:
-                if is_closed(job) or (job.archived and job.archive_reason == OFF_PROFILE_REASON):
+                if is_closed(job) or (self.checker and not is_available(job)) or (job.archived and job.archive_reason == OFF_PROFILE_REASON):
                     continue
                 if outside_experience(job_years(job), settings.min_offer_experience, settings.max_offer_experience):
                     continue
@@ -312,6 +325,9 @@ class TenantWorker:
                     continue
                 if not self.analyzer:
                     continue
+                if failures >= MAX_FAILURES:
+                    waiting += 1
+                    continue
                 try:
                     result = self.analyzer(job, settings)
                     fresh = result.model_dump() if hasattr(result, "model_dump") else dict(result)
@@ -319,10 +335,14 @@ class TenantWorker:
                     analysis = {**(job.analysis or {}), **fresh}
                     self.repo.save_analysis_cache(job.id, content_hash, analysis_hash, analysis)
                     analyzed += 1
+                    failures = failures + 1 if fresh.get("details_pending") else 0
                 except Exception as exc:
+                    failures += 1
                     errors.append(f"{job.canonical_url}: {exc}")
                 if limit and analyzed >= limit:
                     break
+            if waiting:
+                errors.append(f"Gemini ha dejado de responder: {waiting} ofertas esperan a la próxima búsqueda")
             self.repo.finish_run(
                 run.id, status="completed",
                 stats={"found": len(saved), "analyzed": analyzed, "cached": cached},
@@ -348,7 +368,8 @@ class TenantWorker:
         years = required_years(str(data.get("title") or ""), data.get("description"))
         if years is not None:
             data["raw_data"] = {**data["raw_data"], "required_years": years}
-        data["last_seen_at"] = datetime.now(timezone.utc).isoformat()
+        # Donde se puede abrir la oferta, salir en el buscador no demuestra que siga abierta.
+        data["last_seen_at"] = None if checked_portal(data["canonical_url"]) else datetime.now(timezone.utc).isoformat()
         return Job.model_validate(data)
 
     @staticmethod
@@ -361,7 +382,7 @@ class TenantWorker:
             if not key.lower().startswith(("utm_", "ref", "src"))
         ]
         return urlunsplit((
-            parsed.scheme.lower(), parsed.netloc.lower(), parsed.path.rstrip("/"),
+            parsed.scheme.lower(), (parsed.hostname or "").lower(), parsed.path.rstrip("/"),
             urlencode(query), "",
         ))
 
@@ -470,7 +491,7 @@ def main() -> dict[str, int]:
         off_profile=lambda titles: gemini.off_profile_titles(profession, titles),
         profile_key=_hash(text),
         checker=check_jobs,
-        read_text=next(scraper.read_text for scraper in scrapers if isinstance(scraper, LinkedInScraper)),
+        read_offer=next(scraper.read_offer for scraper in scrapers if isinstance(scraper, LinkedInScraper)),
     )
     return worker.run(settings)
 

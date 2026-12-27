@@ -48,11 +48,11 @@ describe("ofertas", () => {
 });
 
 describe("ofertas disponibles", () => {
-  const old = new Date(Date.now() - 8 * 86_400_000).toISOString(), yesterday = new Date(Date.now() - 86_400_000).toISOString();
-  it("oculta las cerradas y las que hace días que no se ven, pero no tus candidaturas ni el archivo", () => {
+  const old = new Date(Date.now() - 3 * 86_400_000).toISOString(), yesterday = new Date(Date.now() - 86_400_000).toISOString();
+  it("oculta las cerradas y las que hace días que no se confirman, también si las sigues, pero no el archivo", () => {
     const shown = (extra: Partial<Job>, view: "active" | "archived" = "active") => inView(job(extra), view);
     expect([shown({}), shown({ closed: true }), shown({ lastSeen: old }), shown({ lastSeen: "" })]).toEqual([true, false, false, false]);
-    expect([shown({ closed: true, status: "Aplicado" }), shown({ closed: true, archived: true }, "archived")]).toEqual([true, true]);
+    expect([shown({ closed: true, status: "Aplicado" }), shown({ status: "Aplicado" }), shown({ closed: true, archived: true }, "archived")]).toEqual([false, true, true]);
   });
   it("respeta el rango de experiencia y enseña lo que no lo dice", () => {
     const shown = (experience: number | null) => inView(job({ experience }), "active", { min: 1, max: 3 });
@@ -64,6 +64,8 @@ describe("ofertas disponibles", () => {
     expect(toJob({ id: "a", years: -1, stated_years: 5 }).experience).toBe(5);
     expect(toJob({ id: "a", years: null }).experience).toBeNull();
     expect([toJob({ id: "a", sync_status: "missing" }).closed, toJob({ id: "a", sync_status: "closed" }).closed]).toEqual([false, true]);
+    const seen = (source: string, sync_status: string) => toJob({ id: "a", source, sync_status, last_seen_at: yesterday }).lastSeen;
+    expect([seen("InfoJobs", "missing"), seen("JobSpy/indeed", "missing"), seen("LinkedIn", "missing"), seen("InfoJobs", "active")]).toEqual(["", "", yesterday, yesterday]);
   });
   it("comprueba solo lo primero, de portales que lo permiten y sin repetir", () => {
     const jobs = [job({ id: "a", source: "LinkedIn", lastSeen: yesterday }), job({ id: "b", source: "Indeed", lastSeen: yesterday }), job({ id: "c", source: "LinkedIn" }), job({ id: "d", source: "Remotive", lastSeen: yesterday })];
@@ -72,8 +74,8 @@ describe("ofertas disponibles", () => {
     expect(toCheck(many, ANY_RANGE, new Set())).toHaveLength(30);
   });
   it("solo da por cerrada una respuesta clara", () => {
-    expect([classify(404, "", ""), classify(200, "", "JobPosting"), classify(200, "", "JobPosting No longer accepting applications"), classify(200, "", "captcha"), classify(429, "", ""), classify(500, "", "JobPosting")])
-      .toEqual(["closed", "open", "closed", "unknown", "unknown", "unknown"]);
+    expect([classify(404, "", ""), classify(200, "", '<a href="#apply">'), classify(200, "", "JobPosting"), classify(200, "", 'href="#apply" No longer accepting applications'), classify(200, "", "captcha"), classify(429, "", ""), classify(500, "", "JobPosting")])
+      .toEqual(["closed", "open", "unknown", "closed", "unknown", "unknown", "unknown"]);
   });
   it("nunca abre direcciones de fuera de los portales, tampoco al redirigir", async () => {
     expect(["https://es.linkedin.com/jobs/view/1", "http://remotive.com/1", "https://remotive.com.evil.test/", "https://localhost/", "https://remotive.com:8443/", "//x", ""].map(isCheckable)).toEqual([true, false, false, false, false, false, false]);

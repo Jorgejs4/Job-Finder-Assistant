@@ -237,6 +237,10 @@ class TenantRepository:
             # analysis. Those fields are changed only by explicit operations.
             for key in ("status", "archived", "archive_reason", "analysis", "analysis_hash"):
                 payload.pop(key, None)
+            if existing[0].get("sync_status") == "invalidated_by_user":
+                payload.pop("sync_status", None)
+            elif existing[0].get("sync_status") == "closed" and "last_seen_at" not in payload:
+                payload["last_seen_at"] = None  # Vuelve a salir en el buscador: hay que comprobarla otra vez.
             rows = self._execute(
                 self.client.table("jobs").update(payload)
                 .eq("user_id", self.user_id)
@@ -269,19 +273,17 @@ class TenantRepository:
         """Record absence only for sources whose complete query succeeded."""
         if not completed_sources:
             return 0
-        count = 0
+        streaks: dict[int, list[str]] = {}
         for job in self.list_jobs(include_archived=True):
             source_family = job.source.split("/", 1)[0]
             if source_family not in completed_sources or job.canonical_url in observed_urls:
                 continue
             if job.sync_status in ("invalidated_by_user", "closed"):
                 continue
-            self.update_job(job.id, {
-                "missing_streak": job.missing_streak + 1,
-                "sync_status": "missing",
-            })
-            count += 1
-        return count
+            streaks.setdefault(job.missing_streak + 1, []).append(job.id)
+        for streak, ids in streaks.items():
+            self.update_jobs(ids, {"missing_streak": streak, "sync_status": "missing"})
+        return sum(map(len, streaks.values()))
 
     def update_job(self, job_id: str, updates: dict[str, Any]) -> Job:
         if "user_id" in updates:
