@@ -14,7 +14,7 @@
 .range{position:relative;flex:1;height:44px;min-width:0}
 .range::before,.range i{content:"";position:absolute;top:20px;height:4px;border-radius:2px;background:var(--meter)}
 .range::before{left:14px;right:14px}.range i{background:var(--bar)}
-.range input{position:absolute;z-index:1;top:0;left:0;width:calc(100% - 28px);height:44px;margin:0;padding:0;background:none;appearance:none;pointer-events:none;outline:none}
+.range input{position:absolute;z-index:1;top:0;left:0;width:calc(100% - 28px);height:44px;margin:0;padding:0;background:none;appearance:none;pointer-events:none}.range input[type=range]:focus-visible{outline:none}
 .range input+input{left:28px}
 .range input::-webkit-slider-thumb{appearance:none;pointer-events:auto;width:28px;height:44px;border:0;cursor:grab;background:radial-gradient(circle,var(--accent-fill) 10px,#fff 10.5px 12px,transparent 12.5px)}
 .range input::-moz-range-thumb{pointer-events:auto;width:28px;height:44px;border:0;border-radius:0;cursor:grab;background:radial-gradient(circle,var(--accent-fill) 10px,#fff 10.5px 12px,transparent 12.5px)}
@@ -70,7 +70,7 @@ article summary,.settings-form summary{cursor:pointer;font-weight:600}article de
 .app-shell{flex-direction:column}.sidebar{width:100%;padding:8px 10px;flex-direction:row;align-items:center;gap:8px;position:sticky;top:0;z-index:5}
 .userbox .avatar{display:none}.sidebar .logo{padding:0 2px}.sidebar nav{display:flex;gap:4px;overflow-x:auto;flex:1;scrollbar-width:none}.sidebar .nav{flex:none;font-size:14px;padding:10px 12px;white-space:nowrap}
 .sidebar .userbox{margin:0;border:0;padding:0;display:flex;gap:0}.sidebar .userbox button{display:block}.sidebar .userbox .theme-toggle{font-size:18px;line-height:1}.theme-name{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.content{padding:20px 14px}.content:has(.offers){height:calc(100dvh - 58px);padding:16px 14px}.topbar{margin-bottom:14px}.topbar h1{font-size:25px}
+.content{padding:20px 14px}.content:has(.offers){height:calc(100dvh - 58px);padding:16px 14px}.topbar{margin-bottom:14px;flex-direction:row;align-items:center}.topbar h1{font-size:25px}
 .filters{display:grid;grid-template-columns:1fr 1fr}.filters input[type=search],.years{grid-column:1/-1}.filters select{min-width:0}
 .years-slider{flex-wrap:wrap;gap:0}.years-slider>span{width:100%;padding-top:10px}.range{flex-basis:100%}
 .list-head{gap:6px 12px}.offer{grid-template-columns:36px 1fr auto}.detail-head h2{font-size:20px}.has-selection .topbar,.content:has(.has-selection) .run-progress{display:none}
