@@ -21,6 +21,13 @@ describe("ofertas", () => {
     expect(toJob({ id: "d", salary_min: 21000, salary_max: 21000 })).toMatchObject({ salary: 21000, salaryMax: 0 });
     expect(toJob({ id: "b", score: null }).score).toBeNull();
   });
+  it("la modalidad que dice el portal manda sobre la de la IA", () => {
+    const mode = (location: string, ai: string, extra = {}) => toJob({ id: "a", source: "TecnoEmpleo", location, mode: ai, ...extra }).mode;
+    expect(["100% remoto (100% remoto)", "En remoto, ES", "Remoto (Sudamérica)", "Teletrabajo in 41018 Sevilla"].map((place) => mode(place, "Híbrido"))).toEqual(Array(4).fill("Remoto"));
+    expect(["Granada (Híbrido)", "Madrid (50% remoto)", "Híbrido, 2 días en remoto"].map((place) => mode(place, "Remoto"))).toEqual(Array(3).fill("Híbrido"));
+    expect([mode("Sevilla, España", "Híbrido"), mode("LATAM", "Presencial"), mode("Lugo (Presencial)", "Remoto")]).toEqual(["Híbrido", "Presencial", "Presencial"]);
+    expect([mode("USA", "Híbrido", { source: "Remotive" }), mode("Sevilla, España", "Híbrido", { source: "InfoJobs", is_remote: true }), mode("Sevilla", "Híbrido", { source: "JobSpy/indeed", is_remote: true })]).toEqual(["Remoto", "Remoto", "Híbrido"]);
+  });
   it("separa las vistas: un encaje de 0 está analizado", () => {
     const jobs = [job({ id: "a", score: 0 }), job({ id: "b", score: null }), job({ id: "c", archived: true })];
     const ids = (view: "active" | "unanalyzed" | "archived") => queryJobs(jobs, view, NO_FILTERS).map((x) => x.id);

@@ -1,4 +1,5 @@
 import { CHECKED_SOURCES } from "./availability";
+import { normalize } from "./query";
 
 /** Fases de una candidatura, en orden. «Nuevo» significa que aún no has decidido nada. */
 export const STATUSES = ["Nuevo", "Interesado", "Aplicado", "Entrevista", "Oferta", "Rechazado"] as const;
@@ -28,6 +29,24 @@ export function parseSalary(value: unknown): number {
   return amount >= 5000 && amount <= 1_000_000 ? amount : 0;
 }
 
+/** Modalidad que dice la ubicación («Remoto (Chile)», «Sevilla (Híbrido)»); vacía si solo nombra un lugar. */
+export function statedMode(location: string | null): "Remoto" | "Híbrido" | "Presencial" | "" {
+  const text = normalize(location || "");
+  if (/hibrid|hybrid|semipresencial|\b\d{1,2} ?% (en )?remot/.test(text)) return "Híbrido";
+  if (/\bremot|teletrabaj|a distancia|home ?office|\bwfh\b|anywhere|worldwide/.test(text)) return "Remoto";
+  return /\bpresencial/.test(text) ? "Presencial" : "";
+}
+
+/** Lo que dice el portal manda sobre la IA, que solo lee el título y la descripción. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function jobMode(row: any): string {
+  const stated = statedMode(row.location), source = String(row.source || "");
+  if (stated) return stated;
+  // JobSpy marca como remota cualquier oferta que mencione el teletrabajo: solo vale si no hay nada mejor.
+  if (source === "Remotive" || (row.is_remote && !source.startsWith("JobSpy"))) return "Remoto";
+  return row.mode || (row.is_remote ? "Remoto" : "");
+}
+
 // «Interesante» y «Descartado» son nombres que usaba la web anterior.
 const RENAMED: Record<string, Status> = { Interesante: "Interesado", Revisado: "Nuevo", Descartado: "Rechazado" };
 
@@ -40,7 +59,7 @@ export function toJob(row: any): Job {
     status: isStatus(row.status) ? row.status : RENAMED[row.status] || "Nuevo",
     archived: row.archived === true, archiveReason: row.archive_reason || "", createdAt: row.created_at || "",
     score: typeof row.score === "number" ? row.score : null,
-    mode: row.mode || (row.is_remote ? "Remoto" : ""),
+    mode: jobMode(row),
     salary: direct || parseSalary(row.estimated),
     salaryMax: stated && top > stated ? top : 0,
     salaryEstimated: stated ? false : direct ? row.is_estimate === true : true,

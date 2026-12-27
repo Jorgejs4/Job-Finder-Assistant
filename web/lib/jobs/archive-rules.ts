@@ -1,4 +1,5 @@
 import { normalize } from "./query";
+import { statedMode } from "./types";
 
 /** Mismas reglas que `classify_archive_reason` y `reclassify_work_mode` de config.py. */
 const REMOTE = ["remoto", "remote", "teletrabajo", "distancia", "home office", "homeoffice", "work from anywhere", "wfh"];
@@ -15,8 +16,9 @@ const has = (text: string, words: string[]) => words.some((word) => text.include
 
 export function workMode(job: Pick<RuleInput, "title" | "location" | "description" | "mode">): "Remoto" | "Híbrido" | "Presencial" {
   const [location, title, description, mode] = [job.location, job.title, job.description, job.mode].map((text) => normalize(text || ""));
-  if (has(location, REMOTE) || has(location, GLOBAL)) return "Remoto";
-  if (has(location, HYBRID)) return "Híbrido";
+  const stated = statedMode(job.location);
+  if (stated) return stated;
+  if (has(location, GLOBAL)) return "Remoto";
   if (has(title, REMOTE)) return "Remoto";
   if (has(title, HYBRID)) return "Híbrido";
   if (has(description, REMOTE_PHRASES) || has(description, GLOBAL)) return "Remoto";
