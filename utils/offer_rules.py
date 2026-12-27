@@ -6,6 +6,25 @@ import re
 
 OFF_PROFILE_REASON = "De otro sector"
 ELSEWHERE_REASON = "Solo para otra zona"
+AREA_REASON = "Fuera de tu zona"
+
+REMOTE = re.compile(r"\bremot|teletrabaj|a distancia|worldwide|anywhere", re.IGNORECASE)
+_NOT_REMOTE = re.compile(r"h[ií]brid|hybrid|semipresencial|\b\d{1,2} ?% (?:en )?remot", re.IGNORECASE)
+
+# En la descripción solo cuentan frases que hablan del puesto: «cliente remoto» no dice nada.
+_REMOTE_JOB = re.compile(r"100 ?% (?:en )?remot|fully[ -]remote|position is remote|puesto remoto|modalidad remota|totalmente (?:en )?remoto|100 ?% teletrabajo", re.IGNORECASE)
+
+
+def is_remote_job(title: str, location: str | None, description: str | None) -> bool:
+    """La ubicación y el título mandan; el texto solo decide si no dicen que es híbrido."""
+    if is_remote(location) or is_remote(title):
+        return True
+    return not _NOT_REMOTE.search(f"{title} {location or ''}") and bool(_REMOTE_JOB.search(description or ""))
+
+
+def is_remote(text: str | None) -> bool:
+    """Si una ubicación o un título dicen que el trabajo es a distancia del todo."""
+    return bool(REMOTE.search(text or "")) and not _NOT_REMOTE.search(text or "")
 
 _YEARS = r"(\d{1,2})\s*(?:\+|[-–]\s*\d{1,2}|(?:a|to|o)\s+\d{1,2})?\s*\+?\s*(?:a[ñn]os?|years?|yrs?)"
 # Solo cuenta lo que se exige: «empresa con 20 años de experiencia» no dice nada del puesto.

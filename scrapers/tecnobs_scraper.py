@@ -1,14 +1,17 @@
 import re
 from typing import List, Dict, Any
+
+import httpx
 from bs4 import BeautifulSoup
 from scrapers.base_scraper import BaseScraper
 import config
+from worker.availability import classify
 
 
 class TecnoJobsScraper(BaseScraper):
     """
     Scraper de Tecnoempleo.com — portal IT/tech líder en España.
-    Usa curl_cffi para evadir protecciones anti-bot.
+    La lista solo trae un resumen de cada oferta: `read_offer` lee el texto en su página.
     """
     portals = ["TecnoEmpleo"]
 
@@ -113,13 +116,6 @@ class TecnoJobsScraper(BaseScraper):
                             # Fallback: usar el texto directamente
                             location = loc_text.split("\n")[0].strip()
 
-                # Descripción: span.hidden-md-down.text-gray-800
-                description = ""
-                if parent:
-                    desc_tag = parent.select_one("span.hidden-md-down") or parent.select_one("span.text-gray-800")
-                    if desc_tag:
-                        description = desc_tag.get_text(" ", strip=True)[:300]
-
                 if not location:
                     location = "España"
 
@@ -128,7 +124,7 @@ class TecnoJobsScraper(BaseScraper):
                     "company": company or "No especificada",
                     "location": location,
                     "link": href,
-                    "description": description or title,
+                    "description": "",
                     "date_posted": "Reciente",
                     "source": "TecnoEmpleo"
                 })
@@ -137,3 +133,20 @@ class TecnoJobsScraper(BaseScraper):
 
         print(f"[TecnoEmpleo] {len(jobs)} ofertas encontradas.")
         return jobs
+
+    def read_offer(self, url: str) -> tuple[str, str]:
+        """El texto de una oferta, con los años que pide en la primera línea, y si admite solicitudes."""
+        try:
+            response = self.client.get(url)
+        except httpx.HTTPError as exc:
+            print(f"[TecnoEmpleo] Oferta sin texto: {type(exc).__name__}")
+            return "", "unknown"
+        state = classify(response.status_code, str(response.url), response.text)
+        soup = BeautifulSoup(response.text, "html.parser")
+        node = soup.select_one('[itemprop="description"]')
+        if state == "closed" or response.status_code != 200 or not node:
+            return "", state
+        facts = [item.get_text(" ", strip=True) for item in soup.select("li.list-item")]
+        years = next((text.removesuffix("Experiencia").strip() for text in facts if text.endswith("Experiencia")), "")
+        head = f"Experiencia requerida: {years}\n" if years else ""
+        return (head + node.get_text("\n", strip=True))[:12000], state

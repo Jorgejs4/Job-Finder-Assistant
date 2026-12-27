@@ -39,8 +39,8 @@ export function archiveReason(job: RuleInput, cities: string[]): string | null {
   return null;
 }
 
-/** Lo que archivaste a mano, es de otro sector o solo admite gente de otra zona no lo decide este filtro. */
-const isManual = (reason: string | null) => /manual|otro sector|otra zona/i.test(reason || "");
+/** Lo que archivaste a mano, es de otro sector, solo admite gente de otra zona o queda lejos no lo decide este filtro. */
+const isManual = (reason: string | null) => /manual|otro sector|otra zona|fuera de tu zona/i.test(reason || "");
 
 /** Qué cambiaría. No toca lo que archivaste a mano ni las ofertas en las que ya has avanzado. */
 export function planRefilter(jobs: RuleInput[], cities: string[]): Change[] {

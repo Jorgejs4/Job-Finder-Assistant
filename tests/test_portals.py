@@ -181,7 +181,7 @@ def test_a_query_with_postponed_offers_is_asked_again():
     portal = Fake("LinkedIn", [{"title": "Dev", "link": url(n), "source": "LinkedIn", "description": ""} for n in (1, 2, 3)])
     portal.searched = {"leída": (moment, {url(1)}), "cerrada": (moment, {url(2)}), "sin texto": (moment, {url(1), url(3)})}
     replies = {url(1): ("Texto. " * 50, "open"), url(2): ("", "closed"), url(3): ("", "unknown")}
-    counts = TenantWorker(client, "u", scrapers=[portal], read_offer=replies.get, sleep=lambda _: None).run({"locations": ["Sevilla"]})
+    counts = TenantWorker(client, "u", scrapers=[portal], readers={"linkedin.com": replies.get}, sleep=lambda _: None).run({"locations": ["Sevilla"]})
     assert TenantRepository(client, "u").last_searches() == {"leída": moment, "cerrada": moment}
     assert all(isinstance(value, int) for value in counts.values())  # Lo que se devuelve sale en un registro público.
 
@@ -234,7 +234,7 @@ def test_linkedin_offers_are_not_repeated_and_only_new_ones_are_read():
     TenantRepository(client, "u").upsert_job({"canonical_url": old, "title": "Dev", "source": "LinkedIn", "description": text})
     offers = [{"title": "Dev", "link": f"https://www.linkedin.com/jobs/view/{n}", "source": "LinkedIn", "description": "", "salary_min": 20000} for n in (111, 222, 333)]
     offers.append({"title": "Sin texto", "link": "https://x.test/1", "source": "InfoJobs", "description": ""})
-    worker = TenantWorker(client, "u", scrapers=[Fake("LinkedIn", offers)], read_offer=lambda url: read.append(url) or (("", "closed") if "333" in url else (text, "open")), sleep=lambda _: None)
+    worker = TenantWorker(client, "u", scrapers=[Fake("LinkedIn", offers)], readers={"linkedin.com": lambda url: read.append(url) or (("", "closed") if "333" in url else (text, "open"))}, sleep=lambda _: None)
     worker.run({"locations": ["Sevilla"]})
     saved = {job.canonical_url: job for job in TenantRepository(client, "u").list_jobs()}
     assert set(saved) == {old, "https://www.linkedin.com/jobs/view/222", "https://x.test/1"}

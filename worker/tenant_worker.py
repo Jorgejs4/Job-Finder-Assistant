@@ -15,7 +15,7 @@ from typing import Any, Callable, Iterable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from utils.gemini_client import GeminiExhausted
-from utils.offer_rules import ELSEWHERE_REASON, OFF_PROFILE_REASON, outside_experience, required_years
+from utils.offer_rules import AREA_REASON, ELSEWHERE_REASON, OFF_PROFILE_REASON, is_remote, is_remote_job, outside_experience, required_years
 from utils.tenant_repository import Job, JobRun, TenantRepository
 from utils.workflow_config import WorkflowConfig
 from worker.availability import check_jobs, is_available, is_closed, portal as checked_portal
@@ -24,9 +24,9 @@ from worker.private_logs import run_private, workflow_inputs
 
 
 MAX_FAILURES = 3  # Fallos seguidos de Gemini, que ya reintenta cada oferta, para dejar de insistir.
-MIN_TEXT = 200  # Con menos letras no es el texto de una oferta.
-MAX_TEXTS = 100  # Textos de LinkedIn que se leen por búsqueda; el resto entra en la siguiente.
-TEXT_PAUSE = 5.0
+MIN_TEXT = 301  # Con menos letras no es el texto de una oferta: los resúmenes de TecnoEmpleo llegaban a 300.
+# Portales cuya lista no trae el texto: (segundos entre ofertas, máximo por búsqueda); el resto entra en la siguiente.
+TEXTS = {"linkedin.com": (5.0, 100), "tecnoempleo.com": (1.0, 300)}
 MAX_BLOCKS = 3
 MAX_SECONDS = 100 * 60  # Actions corta a las dos horas: antes de eso se deja de analizar y se cierra bien.
 
@@ -126,7 +126,8 @@ class TenantWorker:
         off_profile: Callable[[list[str]], set[int]] | None = None,
         profile_key: str | None = None,
         checker: Callable[[Iterable[Job]], dict[str, str]] | None = None,
-        read_offer: Callable[[str], tuple[str, str]] | None = None,
+        far_places: Callable[[list[str], list[str]], set[int]] | None = None,
+        readers: dict[str, Callable[[str], tuple[str, str]]] | None = None,
         notifier: Callable[[TenantRepository, list[Job], WorkflowConfig], tuple[int, str]] | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
@@ -137,7 +138,10 @@ class TenantWorker:
         self.off_profile = off_profile
         self.profile_key = profile_key
         self.checker = checker
-        self.read_offer = read_offer
+        self.far_places = far_places
+        self.readers = readers or {}  # Portal de `TEXTS` -> cómo leer una de sus ofertas.
+        self.reads: dict[str, int] = {}  # Ofertas leídas y fallos seguidos, por portal.
+        self.misses: dict[str, int] = {}
         self.notifier = notifier
         self.sleep = sleep
         self.clock = clock
@@ -239,34 +243,82 @@ class TenantWorker:
     def _add_texts(self, jobs: list[Job]) -> list[Job]:
         """Pone el texto a las ofertas que llegan sin él. Las nuevas que sigan sin texto esperan a otra búsqueda."""
         ready: list[Job] = []
-        read = failed = 0
         for job in jobs:
-            if job.description or not self.read_offer or not _identity(job.canonical_url).startswith("linkedin:"):
+            if job.description or checked_portal(job.canonical_url) not in self.readers:
                 ready.append(job)
                 continue
             old = self.saved.get(job.canonical_url)
             text = (old.description or "") if old else ""
-            if len(text) < MIN_TEXT and not (old and old.archived) and read < MAX_TEXTS and failed < MAX_BLOCKS:
-                if read:
-                    self.sleep(TEXT_PAUSE)
-                read += 1
-                fresh, state = self.read_offer(job.canonical_url)
+            if len(text) < MIN_TEXT and not (old and old.archived):
+                fresh, state = self._read(job.canonical_url)
                 if state == "closed":
-                    failed = 0
                     if old:
                         self._apply([old], self._closed())
                     continue
                 if state == "open":
                     job.last_seen_at = datetime.now(timezone.utc).isoformat()
-                failed = 0 if fresh else failed + 1
                 text = fresh or text
             if text or old:
                 job.description = text or None
                 ready.append(job)
             else:
                 self.postponed.add(job.canonical_url)
-        print(f"[Textos] {read} leídos y {len(self.postponed)} ofertas aplazadas")
+        print(f"[Textos] {self.reads} leídos y {len(self.postponed)} ofertas aplazadas")
         return ready
+
+    def _read(self, url: str) -> tuple[str, str]:
+        """Texto y estado de una oferta; vacío si su portal ha llegado al máximo o deja de responder."""
+        name = checked_portal(url)
+        pause, limit = TEXTS[name]
+        done = self.reads.get(name, 0)
+        if done >= limit or self.misses.get(name, 0) >= MAX_BLOCKS:
+            return "", "unknown"
+        if done:
+            self.sleep(pause)
+        self.reads[name] = done + 1
+        text, state = self.readers[name](url)
+        self.misses[name] = 0 if text or state == "closed" else self.misses.get(name, 0) + 1
+        return text, state
+
+    def _complete_texts(self) -> list[Job]:
+        """Ofertas a la vista que se guardaron sin su texto entero y no han salido en esta búsqueda."""
+        completed = []
+        for job in list(self.saved.values()):
+            if job.archived or not is_available(job) or len(job.description or "") >= MIN_TEXT or checked_portal(job.canonical_url) not in self.readers:
+                continue
+            text, state = self._read(job.canonical_url)
+            if state == "closed":
+                self._apply([job], self._closed())
+            elif text and text != job.description:
+                self._apply([job], {"description": text})
+                completed.append(job)
+        return completed
+
+    def _filter_area(self, locations: list[str]) -> None:
+        """Archiva lo que queda lejos de tus lugares y recupera lo que ya no. Si Gemini falla, no cambia nada."""
+        if not self.far_places:
+            return
+        wanted = [place for place in locations if not is_remote(place)]
+        jobs = [
+            job for job in self.saved.values()
+            if job.status == "Nuevo" and is_available(job) and (not job.archived or job.archive_reason == AREA_REASON)
+        ]
+
+        def near(job: Job) -> bool:
+            place = (job.location or "").casefold()
+            return not place or any(city.casefold() in place for city in wanted) or is_remote_job(job.title, job.location, job.description)
+
+        places = sorted({job.location for job in jobs if wanted and not near(job)})
+        try:
+            far = {places[index] for index in self.far_places(wanted, places)} if places else set()
+        except Exception as exc:
+            print(f"[Zona] Sin revisar: {type(exc).__name__}")
+            return
+        away = [job for job in jobs if not job.archived and job.location in far and not near(job)]
+        back = [job for job in jobs if job.archived and (job.location not in far or near(job))]
+        self._apply(away, {"archived": True, "archive_reason": AREA_REASON}, only_new=True)
+        self._apply(back, {"archived": False, "archive_reason": None})
+        print(f"[Zona] {len(away)} archivadas y {len(back)} recuperadas")
 
     @staticmethod
     def _closed() -> dict[str, Any]:
@@ -372,12 +424,15 @@ class TenantWorker:
             self.saved.update({job.canonical_url: job for job in saved})
             self.repo.mark_missing(observed_urls, completed_sources, self.saved.values())
             self._refresh_saved()
+            self._filter_area(settings.locations)
+            completed = {job.id for job in self._complete_texts()}
             if self.checker:  # Las que se quedaron sin analizar otro día, aunque hoy no hayan salido.
                 seen = {job.id for job in saved}
-                saved += [job for job in self.saved.values() if job.id not in seen and not job.analysis and is_available(job)]
+                saved += [job for job in self.saved.values() if job.id not in seen and (not job.analysis or job.id in completed) and is_available(job)]
         else:
             self._load_saved()
             self._refresh_saved()
+            self._filter_area(settings.locations)
             saved = [job for job in self.saved.values() if not self.checker or is_available(job)]
 
         stats = progress["stats"] = {"found": len(saved), "analyzed": 0, "cached": 0}
@@ -389,10 +444,12 @@ class TenantWorker:
         for job in sorted(saved, key=lambda job: bool(job.analysis)):  # Primero lo que no tiene nota.
             if is_closed(job) or job.archived or (self.checker and not is_available(job)):
                 continue
-            if outside_experience(job_years(job), settings.min_offer_experience, settings.max_offer_experience):
-                continue
             # Cambiar la configuración no repite el análisis; cambiar de CV, solo si pides volver a analizar.
             content_hash = _hash({"title": job.title, "company": job.company, "description": job.description, "url": job.canonical_url})
+            changed = bool(job.analysis) and job.content_hash != content_hash
+            # Si el texto ha cambiado, los años que se dedujeron del anterior ya no valen.
+            if not changed and outside_experience(job_years(job), settings.min_offer_experience, settings.max_offer_experience):
+                continue
             old_cv = do_reanalyze and self.profile_key and job.analysis_hash != self.profile_key
             if job.analysis and job.content_hash == content_hash and not job.analysis.get("details_pending") and not old_cv:
                 stats["cached"] += 1
@@ -565,7 +622,8 @@ def main() -> dict[str, int]:
         profile_key=_hash(text),
         checker=check_jobs,
         notifier=notify,
-        read_offer=next(scraper.read_offer for scraper in scrapers if isinstance(scraper, LinkedInScraper)),
+        far_places=gemini.far_places,
+        readers={name: scraper.read_offer for scraper in scrapers for name in TEXTS if name == f"{scraper.portals[0].lower()}.com"},
     )
     return worker.run(settings)
 
