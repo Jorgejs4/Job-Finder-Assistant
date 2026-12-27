@@ -112,7 +112,7 @@ def analyze_job(gemini: Any, cv_text: str, job: Job, settings: WorkflowConfig) -
     match = gemini.match_offer(cv_text, job.title, description, settings.years_of_experience)
     analysis = {**match.model_dump(), "details_pending": False}
     try:
-        details = gemini.match_details(cv_text, job.title, description, match).model_dump()
+        details = gemini.match_details(job.title, description, match).model_dump()
         if (details.get("required_experience") or 0) < 0:
             details["required_experience"] = None
         analysis.update(details)

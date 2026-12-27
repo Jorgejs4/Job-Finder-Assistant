@@ -1,11 +1,11 @@
 """Lo que hace que una búsqueda acabe a tiempo y no enseñe ofertas repetidas o imposibles."""
 
+import json
 import threading
-from types import SimpleNamespace
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import httpx
 import pytest
-from google.api_core.exceptions import ResourceExhausted, ServiceUnavailable
 
 import utils.gemini_client as gemini
 from scrapers.getonbrd_scraper import GetOnBoardScraper
@@ -176,8 +176,12 @@ def test_offers_left_without_analysis_are_picked_up_later():
     assert analyzed == [GOB("vieja-1")]
 
 
-PER_MINUTE = 'quota_id: "GenerateRequestsPerMinutePerProjectPerModel-FreeTier" retry_delay {\n  seconds: 7\n}'
-PER_DAY = 'quota_id: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" retry_delay {\n  seconds: 7\n}'
+def no_quota(period):
+    """El aviso de Google, tal como llega."""
+    return 429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "You exceeded your current quota.", "details": [
+        {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaId": f"GenerateRequests{period}PerProjectPerModel-FreeTier"}]},
+        {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "7s"},
+    ]}}
 
 
 class Now:
@@ -194,48 +198,80 @@ class Now:
         self.time += seconds
 
 
-def client_with(monkeypatch, keys, *replies):
-    clock, used, replies = Now(), [], list(replies)
-    monkeypatch.setattr("time.monotonic", clock.monotonic)
-    monkeypatch.setattr("time.sleep", clock.sleep)
-    monkeypatch.setattr(gemini.config, "GEMINI_API_KEYS", keys)
-    monkeypatch.setattr(gemini.genai, "configure", lambda api_key: used.append(api_key))
+def answer(text):
+    return 200, {"candidates": [{"content": {"role": "model", "parts": [{"text": text}]}, "finishReason": "STOP"}]}
 
-    class Model:
-        def __init__(self, _name):
+
+@pytest.fixture
+def google(monkeypatch):
+    """La librería de verdad contra un Google de mentira: (respuestas) -> cliente, esperas y claves usadas."""
+    replies, used = [], []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["content-length"]))
+            used.append(self.headers["x-goog-api-key"])
+            status, body = replies.pop(0)
+            data = json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_):
             pass
 
-        def generate_content(self, *_args, **_kwargs):
-            reply = replies.pop(0)
-            if isinstance(reply, Exception):
-                raise reply
-            return SimpleNamespace(text=reply)
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", f"http://127.0.0.1:{server.server_port}")
+    clock = Now()
+    monkeypatch.setattr(gemini, "time", clock)
 
-    monkeypatch.setattr(gemini.genai, "GenerativeModel", Model)
-    return gemini.GeminiClient(), clock, used
+    def client(keys, *answers):
+        replies.extend(answers)
+        monkeypatch.setattr(gemini.config, "GEMINI_API_KEYS", keys)
+        return gemini.GeminiClient(), clock.slept, used
+
+    yield client
+    server.shutdown()
 
 
-OK = '{"off_profile": []}'
+OK = answer('{"off_profile": []}')
 
 
-def test_a_key_returns_when_its_minute_is_over(monkeypatch):
-    minute = ResourceExhausted(PER_MINUTE)
-    client, clock, used = client_with(monkeypatch, ["k1", "k2"], minute, minute, OK)
+def test_a_key_returns_when_its_minute_is_over(google):
+    client, slept, used = google(["k1", "k2"], no_quota("PerMinute"), no_quota("PerMinute"), OK)
     assert client.off_profile_titles("x", ["Dev"]) == set()
-    assert used == ["k1", "k2", "k1"] and sum(clock.slept) == 8  # Los 7 que pide Google y uno de margen.
+    assert used == ["k1", "k2", "k1"] and sum(slept) == 8  # Los 7 que pide Google y uno de margen.
 
 
-def test_a_day_without_quota_is_not_insisted(monkeypatch):
-    day = ResourceExhausted(PER_DAY)
-    client, clock, _ = client_with(monkeypatch, ["k1", "k2"], day, day)
+def test_a_day_without_quota_is_not_insisted(google):
+    client, slept, used = google(["k1", "k2"], no_quota("PerDay"), no_quota("PerDay"))
     with pytest.raises(gemini.GeminiExhausted):
         client.off_profile_titles("x", ["Dev"])
-    assert sum(clock.slept) == 0
+    assert sum(slept) == 0 and used == ["k1", "k2"]
 
 
-def test_a_passing_failure_is_retried(monkeypatch):
-    client, clock, _ = client_with(monkeypatch, ["k1"], ServiceUnavailable("503"), OK)
-    assert client.off_profile_titles("x", ["Dev"]) == set() and clock.slept == [5]
+def test_a_passing_failure_is_retried(google):
+    busy = 503, {"error": {"code": 503, "status": "UNAVAILABLE", "message": "overloaded"}}
+    client, slept, _ = google(["k1"], busy, answer('{"off_profile": '), OK)
+    assert client.off_profile_titles("x", ["Dev"]) == set() and slept == [5, 6]
+
+
+def test_a_wrong_key_is_not_retried(google):
+    client, slept, used = google(["k1"], (400, {"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "API key not valid"}}))
+    with pytest.raises(gemini.errors.ClientError):
+        client.off_profile_titles("x", ["Dev"])
+    assert slept == [] and used == ["k1"]
+
+
+def test_a_dropped_connection_is_retried(google, monkeypatch):
+    client, slept, _ = google(["k1"], OK)
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", "http://127.0.0.1:9")
+    with pytest.raises(RuntimeError, match="tras 3 intentos"):
+        gemini.GeminiClient().off_profile_titles("x", ["Dev"])
+    assert slept == [5, 10]
 
 
 def test_the_search_stops_at_once_without_daily_quota():
