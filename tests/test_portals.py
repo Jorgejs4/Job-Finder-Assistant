@@ -16,7 +16,7 @@ from scrapers.infojobs_scraper import InfoJobsScraper
 from scrapers.jobspy_scraper import JobSpyScraper, yearly_euros
 from scrapers.jooble_scraper import JoobleScraper
 from scrapers.linkedin_scraper import LinkedInScraper
-from tests.test_offer_filters import Client
+from tests.test_offer_filters import Client, Query
 from utils.tenant_repository import TenantRepository
 from utils.workflow_config import WorkflowConfig
 from worker.tenant_worker import TenantWorker, _identity
@@ -223,3 +223,33 @@ def test_linkedin_offers_are_not_repeated_and_only_new_ones_are_read():
 ])
 def test_one_offer_one_identity(url, same):
     assert _identity(url) == same
+
+
+class StrictQuery(Query):
+    """Como la base real: no admite dos ofertas con el mismo portal e identificador."""
+
+    def execute(self):
+        result = super().execute()
+        keys = [(row.get("user_id"), row.get("source"), row["source_job_id"]) for row in self.db.get("jobs", []) if row.get("source_job_id")]
+        assert len(keys) == len(set(keys)), "duplicate key value violates unique constraint"
+        return result
+
+
+class StrictClient(Client):
+    def table(self, name):
+        return StrictQuery(self.db, name)
+
+
+@pytest.mark.parametrize("source, kept, closed", [
+    ("LinkedIn", "https://es.linkedin.com/jobs/view/dev-at-acme-111", "https://www.linkedin.com/jobs/view/111"),
+    ("GetOnBoard", "https://www.getonbrd.com/jobs/programming/dev-acme", "https://www.getonbrd.com/empleos/dev-acme"),
+])
+def test_an_offer_saved_twice_does_not_break_the_search(source, kept, closed):
+    client = StrictClient()
+    repo = TenantRepository(client, "u")
+    for url, extra in ((kept, {}), (closed, {"sync_status": "closed"})):
+        repo.upsert_job({"canonical_url": url, "source_job_id": url, "title": "Dev", "source": source, "description": "Texto", **extra})
+    offer = {"title": "Dev nuevo", "link": closed, "source": source, "description": "Texto"}
+    TenantWorker(client, "u", scrapers=[Fake(source, [offer])]).run({"locations": ["Sevilla"]})
+    assert client.db["job_runs"][0]["status"] == "completed"
+    assert [(row["title"], row["source_job_id"]) for row in client.db["jobs"]] == [("Dev nuevo", kept), ("Dev", closed)]

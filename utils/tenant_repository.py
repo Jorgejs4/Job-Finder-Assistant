@@ -238,7 +238,8 @@ class TenantRepository:
         if existing:
             # Scraper observations must not reset user-owned state or a prior
             # analysis. Those fields are changed only by explicit operations.
-            for key in ("status", "archived", "archive_reason", "analysis", "analysis_hash"):
+            # Tampoco cambia su identificador: con otro enlace, podría ser el de otra oferta guardada.
+            for key in ("status", "archived", "archive_reason", "analysis", "analysis_hash", "source", "source_job_id"):
                 payload.pop(key, None)
             if existing[0].get("sync_status") == "invalidated_by_user":
                 payload.pop("sync_status", None)
