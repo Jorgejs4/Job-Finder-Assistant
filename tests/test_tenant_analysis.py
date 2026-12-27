@@ -1,30 +1,20 @@
 from types import SimpleNamespace
 
+from utils.gemini_client import OfferAnalysis
 from utils.tenant_repository import Job
 from utils.workflow_config import WorkflowConfig
 from worker.tenant_worker import TenantWorker, _hash, analyze_job
 
 
-class Result(SimpleNamespace):
-    def model_dump(self):
-        return dict(self.__dict__)
-
-
 class FakeGemini:
-    """Falla si se llama a cualquier método que no sea uno de los dos previstos."""
+    """Falla si se llama a cualquier método que no sea el previsto."""
 
-    def __init__(self, details_error=None):
-        self.calls, self.details_error = [], details_error
+    def __init__(self, **values):
+        self.calls, self.values = 0, values
 
-    def match_offer(self, *args, **kwargs):
-        self.calls.append("match_offer")
-        return Result(match_score=80, tech_stack=["Python"])
-
-    def match_details(self, *args, **kwargs):
-        self.calls.append("match_details")
-        if self.details_error:
-            raise self.details_error
-        return Result(estimated_salary=30000, salary_is_estimate=True, tailored_advice="Destaca Python")
+    def analyze_offer(self, *_):
+        self.calls += 1
+        return OfferAnalysis(**{"match_score": 80, "tech_stack": ["Python"], "work_mode": "Remoto", "estimated_salary": 30000, "salary_is_estimate": True, "required_experience": 2, "tailored_advice": "Destaca Python", **self.values})
 
 
 class FakeRepo:
@@ -63,16 +53,14 @@ def run(job, gemini):
     return worker.repo
 
 
-def test_analysis_makes_two_calls():
+def test_one_call_brings_everything():
     gemini = FakeGemini()
     out = analyze_job(gemini, "cv", make_job({}), SETTINGS)
-    assert gemini.calls == ["match_offer", "match_details"]
-    assert out["match_score"] == 80 and out["tailored_advice"] and out["details_pending"] is False
+    assert gemini.calls == 1 and out["match_score"] == 80 and out["tailored_advice"] and out["required_experience"] == 2
 
 
-def test_score_survives_when_details_fail():
-    out = analyze_job(FakeGemini(RuntimeError("cuota")), "cv", make_job({}), SETTINGS)
-    assert out["match_score"] == 80 and out["details_pending"] is True
+def test_unknown_experience_is_not_a_number():
+    assert analyze_job(FakeGemini(required_experience=-1), "cv", make_job({}), SETTINGS)["required_experience"] is None
 
 
 def test_pending_details_are_retried_and_old_documents_kept():
@@ -85,4 +73,4 @@ def test_pending_details_are_retried_and_old_documents_kept():
 def test_old_analysis_is_untouched():
     gemini = FakeGemini()
     repo = run(make_job({"match_score": 70, "cover_letter": "Hola"}), gemini)
-    assert repo.saved == {} and gemini.calls == [] and repo.stats["cached"] == 1
+    assert repo.saved == {} and gemini.calls == 0 and repo.stats["cached"] == 1

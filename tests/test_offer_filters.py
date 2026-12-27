@@ -10,7 +10,7 @@ from utils.offer_rules import OFF_PROFILE_REASON, outside_experience, required_y
 from utils.tenant_repository import Job, TenantRepository
 from utils.workflow_config import WorkflowConfig
 from worker.availability import COOLDOWN, MAX_WAITS, check_jobs, classify, is_available, portal
-from worker.tenant_worker import TenantWorker, _expand_search_roles, analyze_job, search_profile
+from worker.tenant_worker import TenantWorker, _expand_search_roles, search_profile
 
 NOW = datetime.now(timezone.utc)
 ago = lambda **kwargs: (NOW - timedelta(**kwargs)).isoformat()
@@ -216,12 +216,6 @@ def test_profile_comes_from_the_cv_when_gemini_fails():
     assert search_profile(SimpleNamespace(analyze_cv=fail), "cv", None)[0] == [] and _expand_search_roles([]) == []
 
 
-def test_unknown_experience_from_gemini_is_not_a_number():
-    dump = lambda **values: SimpleNamespace(model_dump=lambda: values)
-    gemini = SimpleNamespace(match_offer=lambda *a: dump(match_score=80), match_details=lambda *a: dump(required_experience=-1))
-    assert analyze_job(gemini, "cv", Job(title="Dev"), WorkflowConfig())["required_experience"] is None
-
-
 def test_the_search_ends_when_gemini_stops_answering():
     client, tried = Client(), []
 
@@ -229,8 +223,6 @@ def test_the_search_ends_when_gemini_stops_answering():
         tried.append(job.title)
         if job.title in ("O0", "O2"):
             return {"match_score": 50}
-        if job.title == "O4":
-            return {"match_score": 50, "details_pending": True}
         raise RuntimeError("429")
 
     TenantWorker(client, "u", scrapers=[Scraper(*(f"O{n}" for n in range(9)))], analyzer=exhausted).run({})

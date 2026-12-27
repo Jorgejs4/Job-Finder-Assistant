@@ -107,19 +107,11 @@ def job_years(job: Job) -> int | None:
 
 
 def analyze_job(gemini: Any, cv_text: str, job: Job, settings: WorkflowConfig) -> dict[str, Any]:
-    """Puntúa la oferta y añade salario y consejos. El CV y la carta se crean bajo demanda en la web."""
-    description = job.description or job.title
-    match = gemini.match_offer(cv_text, job.title, description, settings.years_of_experience)
-    analysis = {**match.model_dump(), "details_pending": False}
-    try:
-        details = gemini.match_details(job.title, description, match).model_dump()
-        if (details.get("required_experience") or 0) < 0:
-            details["required_experience"] = None
-        analysis.update(details)
-    except Exception as exc:
-        print(f"[Detalles] Se reintentará en la próxima ejecución: {type(exc).__name__}")
-        analysis["details_pending"] = True
-    return analysis
+    """Encaje, salario, experiencia y consejos. El CV y la carta se crean bajo demanda en la web."""
+    analysis = gemini.analyze_offer(cv_text, job.title, job.description or job.title, settings.years_of_experience).model_dump()
+    if analysis["required_experience"] < 0:
+        analysis["required_experience"] = None
+    return {**analysis, "details_pending": False}  # Hay análisis antiguos a los que les faltaban los detalles.
 
 
 class TenantWorker:
@@ -393,7 +385,7 @@ class TenantWorker:
                 analysis = {**(job.analysis or {}), **fresh}
                 self.repo.save_analysis_cache(job.id, content_hash, self.profile_key or "", analysis)
                 stats["analyzed"] += 1
-                failures = failures + 1 if fresh.get("details_pending") else 0
+                failures = 0
             except GeminiExhausted as exc:
                 failures = MAX_FAILURES
                 waiting += 1

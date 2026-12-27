@@ -42,7 +42,7 @@ El scheduler debe ejecutarse como proceso backend con `Scheduler(create_server_c
 
 El punto de integración del worker es `TenantWorker`: inyecta scrapers y analizador para producción o tests, y limita toda lectura/escritura a `TenantRepository(client, user_id)`. Un análisis se reutiliza mientras no cambie `content_hash` (el texto de la oferta); `analysis_hash` guarda con qué CV se hizo y solo cuenta al volver a analizar; el worker nunca usa el pipeline SQLite/GitHub legado.
 
-Por cada oferta nueva, el worker hace dos llamadas a Gemini: puntuación y detalles (salario, experiencia y consejos). Si fallan los detalles, guarda la puntuación con `details_pending` y lo reintenta en la siguiente ejecución. El CV y la carta ya no se generan aquí: se crean bajo demanda en la web.
+Por cada oferta nueva, el worker hace una llamada a Gemini: puntuación, tecnologías, modalidad, salario, experiencia y consejos. El CV y la carta ya no se generan aquí: se crean bajo demanda en la web.
 
 ## Registros de Actions
 
