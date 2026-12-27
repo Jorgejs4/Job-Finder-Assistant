@@ -14,7 +14,7 @@ export default function Shell({ email, active, onTab, children }: { email: strin
   const name = (key: string) => (active === key ? "nav active" : "nav");
   return <main className="app-shell">
     <aside className="sidebar">
-      <div className="logo">◈ <span>JobFinder</span></div>
+      <a className="logo" href="/"><img src="/icon.svg" alt="" width={30} height={30} /><span>JobFinder</span></a>
       <nav>
         {(Object.keys(tabLabels) as Tab[]).map((tab) => onTab
           ? <button className={name(tab)} onClick={() => onTab(tab)} key={tab}>{tabLabels[tab]}</button>
