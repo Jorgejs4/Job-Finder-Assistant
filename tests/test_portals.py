@@ -229,7 +229,7 @@ def test_a_portal_cut_halfway_is_reported_too():
 
 def test_linkedin_offers_are_not_repeated_and_only_new_ones_are_read():
     client, read = Client(), []
-    text = "Descripción completa. " * 20
+    text = "Descripción completa. " * 20 + "Fin."
     old = "https://es.linkedin.com/jobs/view/dev-at-acme-111"
     TenantRepository(client, "u").upsert_job({"canonical_url": old, "title": "Dev", "source": "LinkedIn", "description": text})
     offers = [{"title": "Dev", "link": f"https://www.linkedin.com/jobs/view/{n}", "source": "LinkedIn", "description": "", "salary_min": 20000} for n in (111, 222, 333)]
@@ -245,7 +245,7 @@ def test_linkedin_offers_are_not_repeated_and_only_new_ones_are_read():
 
 @pytest.mark.parametrize("url, same", [
     ("https://es.linkedin.com/jobs/view/c%2B%2B-dev-2-at-acme-3-4451", "linkedin:4451"), ("https://www.linkedin.com/jobs/view/4451", "linkedin:4451"),
-    ("https://linkedin.com/jobs/view/4451/?trk=x", "linkedin:4451"), ("https://es.indeed.com/viewjob?jk=1", "https://es.indeed.com/viewjob?jk=1"),
+    ("https://linkedin.com/jobs/view/4451/?trk=x", "linkedin:4451"), ("https://www.tecnoempleo.com/dev-remoto/node-aws/rf-6bc8130a3237e339c342", "tecnoempleo:6bc8130a3237e339c342"), ("https://es.indeed.com/viewjob?jk=1", "https://es.indeed.com/viewjob?jk=1"),
 ])
 def test_one_offer_one_identity(url, same):
     assert _identity(url) == same

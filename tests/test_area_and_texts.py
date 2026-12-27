@@ -48,7 +48,7 @@ def test_tecnoempleo_reads_the_whole_offer(status, body, expected):
 
 def test_short_saved_texts_are_completed_and_scored_again():
     client, scored = Client(), []
-    full = "Texto entero de la oferta. " * 20
+    full = "Texto entero de la oferta.\n" * 19 + "Fin."
     short = {"source": "TecnoEmpleo", "description": "Resumen. " * 30, "last_seen_at": ago(hours=1), "analysis": {"match_score": 75, "required_experience": 5}, "content_hash": "viejo"}
     for n in (1, 2, 3):  # La 1 vuelve a salir, la 2 no y la 3 la archivaste tú.
         TenantRepository(client, "u").upsert_job({"canonical_url": LINK(n), "title": f"Dev {n}", **short, "archived": n == 3, "archive_reason": "Archivado manualmente" if n == 3 else None})
@@ -93,7 +93,7 @@ def test_every_search_archives_what_is_far_and_respects_your_decisions():
     save(client, "candidatura", location="Madrid", status="Aplicado")
     save(client, "a mano", location="Sevilla", archived=True, archive_reason="Archivado manualmente")
     area(client, {"Madrid"}, asked=asked)
-    assert asked == [(["Sevilla"], ["Camas, Andalusia, Spain", "Madrid"])]
+    assert asked == [(["Sevilla"], ["Camas, Andalucía, España", "Madrid"])]
     assert {name for name, row in rows(client).items() if row["archived"]} == {"lejos", "a mano"}
     assert rows(client)["lejos"]["archive_reason"] == AREA_REASON
     area(client, set(), locations=("Sevilla", "Madrid"))

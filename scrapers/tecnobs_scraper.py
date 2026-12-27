@@ -135,7 +135,7 @@ class TecnoJobsScraper(BaseScraper):
         return jobs
 
     def read_offer(self, url: str) -> tuple[str, str]:
-        """El texto de una oferta, con los años que pide en la primera línea, y si admite solicitudes."""
+        """El texto de una oferta, con los años y el sueldo de su ficha en las primeras líneas, y si admite solicitudes."""
         try:
             response = self.client.get(url)
         except httpx.HTTPError as exc:
@@ -146,7 +146,9 @@ class TecnoJobsScraper(BaseScraper):
         node = soup.select_one('[itemprop="description"]')
         if state == "closed" or response.status_code != 200 or not node:
             return "", state
-        facts = [item.get_text(" ", strip=True) for item in soup.select("li.list-item")]
-        years = next((text.removesuffix("Experiencia").strip() for text in facts if text.endswith("Experiencia")), "")
-        head = f"Experiencia requerida: {years}\n" if years else ""
+        facts = [" ".join(item.get_text(" ", strip=True).split()) for item in soup.select("li.list-item")]
+        head = ""
+        for name, label in (("Experiencia", "Experiencia requerida"), ("Salario", "Salario")):
+            value = next((text.removesuffix(name).strip() for text in facts if text.endswith(f" {name}")), "")
+            head += f"{label}: {value}\n" if value else ""
         return (head + node.get_text("\n", strip=True))[:12000], state

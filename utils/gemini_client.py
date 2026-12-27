@@ -226,7 +226,7 @@ class GeminiClient:
         """
         return {index for index in self._generate(prompt, FarPlaces).far if 0 <= index < len(places)}
 
-    def analyze_offer(self, cv_text: str, title: str, description: str, experience_hint: int = 0) -> OfferAnalysis:
+    def analyze_offer(self, cv_text: str, title: str, description: str, experience_hint: int = 0, location: str = "") -> OfferAnalysis:
         """Encaje del CV con la oferta y lo que hay que saber de ella, en una sola llamada."""
         prompt = f"""
         Eres un reclutador experto.
@@ -234,8 +234,8 @@ class GeminiClient:
 
         1. MATCH_SCORE: Puntuación de compatibilidad (0-100). Si el puesto no tiene relación con la profesión del candidato, pon por debajo de 10.
         2. TECH_STACK: Tecnologías y herramientas requeridas en la oferta. Extrae tecnologías reales del texto.
-        3. WORK_MODE: Modalidad exacta: 'Presencial', 'Remoto', 'Híbrido'.
-        4. ESTIMATED_SALARY: Salario anual bruto en euros (EUR), como número entero. Si la oferta no lo menciona, estima uno realista para España.
+        3. WORK_MODE: Modalidad exacta: 'Presencial', 'Remoto', 'Híbrido'. Si el lugar o el texto no dicen que se pueda trabajar a distancia, es 'Presencial'.
+        4. ESTIMATED_SALARY: Salario anual bruto en euros (EUR), como número entero. Si la oferta da una cifra al mes, por hora o en otra moneda, conviértela. Si no lo menciona, estima uno realista para España.
         5. SALARY_IS_ESTIMATE: True si estimaste el salario porque la oferta no lo mencionaba.
         6. REQUIRED_EXPERIENCE: Años de experiencia que pide la empresa, no los que tiene el candidato (0=junior, 5=senior sin número, -1=no lo dice). Máximo 20.
         7. TAILORED_ADVICE: Consejos concretos en español para adaptar el CV a esta oferta. Sé específico y personalizado, sin atribuir al candidato nada que no esté en su currículum.
@@ -250,6 +250,7 @@ class GeminiClient:
 
         Oferta de Empleo:
         Puesto: {title}
+        Lugar: {location or "no indicado"}
         Descripción:
         {description}
         """

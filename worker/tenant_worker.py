@@ -15,6 +15,7 @@ from typing import Any, Callable, Iterable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from utils.gemini_client import GeminiExhausted
+from utils.offer_facts import REPEATED_REASON, clean_company, clean_line, clean_location, clean_text, repeated, stated_salary, stated_years, with_facts
 from utils.offer_rules import AREA_REASON, ELSEWHERE_REASON, OFF_PROFILE_REASON, is_remote, is_remote_job, outside_experience, required_years
 from utils.tenant_repository import Job, JobRun, TenantRepository
 from utils.workflow_config import WorkflowConfig
@@ -37,7 +38,10 @@ def _identity(url: str) -> str:
     if match:
         return f"linkedin:{match.group(1)}"
     match = re.match(r"https?://(?:www\.)?getonbrd\.com(?::\d+)?/(?:jobs|empleos)/(?:[\w-]+/)?([\w-]+)/?(?:\?|$)", url)
-    return f"getonbrd:{match.group(1)}" if match else url
+    if match:
+        return f"getonbrd:{match.group(1)}"
+    match = re.match(r"https?://(?:www\.)?tecnoempleo\.com/.*/rf-([0-9a-f]+)/?(?:\?|$)", url)
+    return f"tecnoempleo:{match.group(1)}" if match else url
 
 
 def _hash(value: Any) -> str:
@@ -109,10 +113,10 @@ def job_years(job: Job) -> int | None:
 
 def analyze_job(gemini: Any, cv_text: str, job: Job, settings: WorkflowConfig) -> dict[str, Any]:
     """Encaje, salario, experiencia y consejos. El CV y la carta se crean bajo demanda en la web."""
-    analysis = gemini.analyze_offer(cv_text, job.title, job.description or job.title, settings.years_of_experience).model_dump()
+    analysis = gemini.analyze_offer(cv_text, job.title, job.description or job.title, settings.years_of_experience, job.location or "").model_dump()
     if analysis["required_experience"] < 0:
         analysis["required_experience"] = None
-    return {**analysis, "details_pending": False}  # Hay análisis antiguos a los que les faltaban los detalles.
+    return {**with_facts(job, analysis), "details_pending": False}  # Hay análisis antiguos a los que les faltaban los detalles.
 
 
 class TenantWorker:
@@ -157,6 +161,28 @@ class TenantWorker:
 
     def _load_saved(self) -> None:
         self.saved = {job.canonical_url: job for job in self.repo.list_jobs()}
+        self._tidy_saved()
+
+    def _tidy_saved(self) -> None:
+        """Pasa a lo guardado las mismas reglas con las que entran las ofertas nuevas."""
+        groups: dict[tuple[str, str], list[Job]] = {}
+        for job in self.saved.values():
+            for field, clean in (("location", clean_location), ("company", clean_company), ("title", clean_line)):
+                value = clean(getattr(job, field))
+                if value and value != getattr(job, field):
+                    groups.setdefault((field, value), []).append(job)
+        for (field, value), jobs in groups.items():
+            self._apply(jobs, {field: value})
+        fixed = 0
+        for job in self.saved.values():
+            if job.archived or not is_available(job):
+                continue  # Si vuelve a salir, entrará ya limpia.
+            fresh = {"description": clean_text(job.description), "analysis": with_facts(job, job.analysis) if job.analysis else job.analysis}
+            changes = {field: value for field, value in fresh.items() if value != getattr(job, field)}
+            if changes:
+                self._apply([job], changes)
+                fixed += 1
+        print(f"[Datos] {sum(map(len, groups.values()))} nombres y lugares corregidos y {fixed} fichas")
 
     def _read_portals(self, locations: list[str]) -> list[tuple[list[dict[str, Any]], str]]:
         """Ofertas y fallo de cada buscador. Cada portal va a su ritmo, pero no espera a los demás."""
@@ -259,7 +285,7 @@ class TenantWorker:
                     job.last_seen_at = datetime.now(timezone.utc).isoformat()
                 text = fresh or text
             if text or old:
-                job.description = text or None
+                self._set_text(job, text)
                 ready.append(job)
             else:
                 self.postponed.add(job.canonical_url)
@@ -290,9 +316,38 @@ class TenantWorker:
             if state == "closed":
                 self._apply([job], self._closed())
             elif text and text != job.description:
-                self._apply([job], {"description": text})
+                self._set_text(job, text)
+                self._apply([job], {key: getattr(job, key, None) for key in ("description", "raw_data", "salary_min", "salary_max")})
                 completed.append(job)
         return completed
+
+    @staticmethod
+    def _set_text(job: Job, text: str) -> None:
+        """Pone el texto y lo que dice la ficha del portal."""
+        job.description = clean_text(text)
+        years, salary = stated_years(job.description), stated_salary(job.description)
+        if years is not None:
+            job.raw_data = {**(job.raw_data or {}), "required_years": years}
+        if salary:
+            job.salary_min, job.salary_max = salary
+
+    def _hide_repeated(self) -> None:
+        """La misma oferta en varios portales se enseña una vez; si la que se ve deja de estar, vuelve la otra."""
+        def counts(job: Job) -> bool:
+            if job.archived and "manual" in (job.archive_reason or "").lower():
+                return not is_closed(job)
+            return is_available(job) and (not job.archived or job.archive_reason == REPEATED_REASON)
+
+        jobs = sorted(
+            (job for job in self.saved.values() if counts(job)),
+            key=lambda job: (job.status == "Nuevo", job.archive_reason == REPEATED_REASON, not job.archived, not checked_portal(job.canonical_url), not job.analysis, job.canonical_url),
+        )
+        copies = {job.canonical_url for job in repeated(jobs)}
+        away = [job for job in jobs if job.canonical_url in copies and not job.archived and job.status == "Nuevo"]
+        back = [job for job in jobs if job.canonical_url not in copies and job.archived and job.archive_reason == REPEATED_REASON]
+        self._apply(away, {"archived": True, "archive_reason": REPEATED_REASON}, only_new=True)
+        self._apply(back, {"archived": False, "archive_reason": None})
+        print(f"[Repetidas] {len(away)} archivadas y {len(back)} recuperadas")
 
     def _filter_area(self, locations: list[str]) -> None:
         """Archiva lo que queda lejos de tus lugares y recupera lo que ya no. Si Gemini falla, no cambia nada."""
@@ -426,6 +481,7 @@ class TenantWorker:
             self._refresh_saved()
             self._filter_area(settings.locations)
             completed = {job.id for job in self._complete_texts()}
+            self._hide_repeated()
             if self.checker:  # Las que se quedaron sin analizar otro día, aunque hoy no hayan salido.
                 seen = {job.id for job in saved}
                 saved += [job for job in self.saved.values() if job.id not in seen and (not job.analysis or job.id in completed) and is_available(job)]
@@ -492,6 +548,9 @@ class TenantWorker:
         )
         data.setdefault("source_job_id", data["canonical_url"])
         data.setdefault("raw_data", dict(item))
+        for field, clean in (("title", clean_line), ("company", clean_company), ("location", clean_location), ("description", clean_text)):
+            if data.get(field):
+                data[field] = clean(str(data[field]))
         years = required_years(str(data.get("title") or ""), data.get("description"))
         if years is not None:
             data["raw_data"] = {**data["raw_data"], "required_years": years}

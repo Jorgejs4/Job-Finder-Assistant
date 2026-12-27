@@ -115,7 +115,7 @@ describe("reglas de archivado", () => {
   });
   it("respeta lo manual, lo no analizado y las candidaturas en marcha", () => {
     const out = { location: "Madrid, España" };
-    expect(planRefilter([rule({ ...out, status: "Aplicado" }), rule({ ...out, score: null }), rule({ archived: true, archive_reason: "Archivado manualmente" }), rule({ archived: true, archive_reason: "manual" }), rule({ archived: true, archive_reason: "De otro sector" }), rule({ archived: true, archive_reason: "Fuera de tu zona" })], ["Sevilla"])).toEqual([]);
+    expect(planRefilter([rule({ ...out, status: "Aplicado" }), rule({ ...out, score: null }), rule({ archived: true, archive_reason: "Archivado manualmente" }), rule({ archived: true, archive_reason: "manual" }), rule({ archived: true, archive_reason: "De otro sector" }), rule({ archived: true, archive_reason: "Fuera de tu zona" }), rule({ archived: true, archive_reason: "Repetida en otro portal" })], ["Sevilla"])).toEqual([]);
     // Lo que archivó este mismo filtro sí lo recupera cuando añades esa ciudad.
     expect(planRefilter([rule({ id: "z", ...out, archived: true, archive_reason: "Presencial fuera de tus ubicaciones" })], ["Madrid"])).toEqual([{ id: "z", archived: false, reason: null }]);
     expect(planRefilter([rule({ id: "x", archived: true, archive_reason: "match < 10% (5%)" }), rule({ id: "y", ...out })], ["Sevilla"]))
