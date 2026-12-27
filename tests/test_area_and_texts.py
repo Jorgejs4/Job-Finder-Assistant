@@ -120,7 +120,15 @@ def test_when_an_offer_is_remote(title, location, text, remote):
     assert is_remote_job(title, location, text) is remote
 
 
-def test_places_out_of_range_are_ignored():
+def test_every_place_gets_its_distance_and_skipped_ones_are_asked_again():
+    places, asked = ["Camas", "Madrid", "Almería (Híbrido)", "Singapur", "Sitio raro"], []
+    answers = [{0: 15, 1: 320, 4: -1, 77: 500}, {2: 250, 3: 9999, 0: 9999}]
     gemini = GeminiClient.__new__(GeminiClient)
-    gemini._generate = lambda prompt, schema: schema(far=[1, 7, -1])
-    assert gemini.far_places(["Sevilla"], ["Camas", "Madrid"]) == {1}
+
+    def generate(prompt, schema):
+        asked.append([place in prompt for place in places])
+        return schema(places=[{"number": number, "minutes": minutes} for number, minutes in answers[len(asked) - 1].items()])
+
+    gemini._generate = generate
+    assert gemini.far_places(["Sevilla"], places) == {1, 2, 3}
+    assert asked == [[True] * 5, [False, False, True, True, False]]
