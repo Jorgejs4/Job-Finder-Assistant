@@ -3,6 +3,12 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+
+
+def _bare(text: str) -> str:
+    return "".join(char for char in unicodedata.normalize("NFD", text.lower()) if not unicodedata.combining(char))
+
 
 OFF_PROFILE_REASON = "De otro sector"
 ELSEWHERE_REASON = "Solo para otra zona"
@@ -50,6 +56,26 @@ def required_years(title: str, description: str | None) -> int | None:
     if senior == junior:
         return None
     return 5 if senior else 0
+
+
+# Las capitales de provincia: LinkedIn publica con la ciudad de la empresa ofertas que dicen otra en el título.
+_CAPITALS = {
+    _bare(name): name for name in (
+        "A Coruña", "Albacete", "Alicante", "Almería", "Ávila", "Badajoz", "Barcelona", "Bilbao", "Burgos", "Cáceres", "Cádiz", "Castellón", "Ceuta", "Ciudad Real", "Córdoba", "Cuenca",
+        "Girona", "Granada", "Guadalajara", "Huelva", "Huesca", "Jaén", "Las Palmas", "León", "Lleida", "Logroño", "Lugo", "Madrid", "Málaga", "Melilla", "Murcia", "Ourense", "Oviedo",
+        "Palencia", "Palma de Mallorca", "Pamplona", "Pontevedra", "Salamanca", "San Sebastián", "Santa Cruz de Tenerife", "Santander", "Segovia", "Sevilla", "Soria", "Tarragona",
+        "Teruel", "Toledo", "Valencia", "Valladolid", "Vitoria", "Zamora", "Zaragoza",
+    )
+}
+
+
+def workplace(title: str, location: str | None, wanted: list[str]) -> str:
+    """Dónde se trabaja: lo que dice el título, si nombra una capital y ninguno de tus lugares; si no, la ubicación."""
+    name = _bare(title)
+    named = [city for bare, city in _CAPITALS.items() if re.search(rf"\b{bare}\b", name)]
+    if named and not any(re.search(rf"\b{re.escape(_bare(place))}\b", name) for place in wanted):
+        return f"{named[0]}, España"
+    return location or ""
 
 
 def outside_experience(years: int | None, minimum: int | None, maximum: int | None) -> bool:

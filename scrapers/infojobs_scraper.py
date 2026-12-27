@@ -17,6 +17,9 @@ def _plain(text: str) -> str:
 class InfoJobsScraper(BaseScraper):
     """Lee el buscador público de InfoJobs, que incluye las ofertas en un JSON dentro de la página.
 
+    Si caben en pocas páginas, lee de una vez todas las ofertas del lugar en el sector del primer puesto:
+    son menos consultas que ir puesto por puesto. Si no caben, busca cada puesto.
+
     Va despacio porque InfoJobs pide una verificación a quien consulta muy seguido. Si la pide,
     no se intenta superar: se deja InfoJobs hasta la siguiente búsqueda.
     """
@@ -25,11 +28,14 @@ class InfoJobsScraper(BaseScraper):
     URL = "https://www.infojobs.net/jobsearch/search-results/list.xhtml"
     PAUSE = 20  # Segundos entre peticiones.
     MAX_PAGES = 2
+    SECTOR_PAGES = 6  # Con más, el lugar es demasiado grande para leer el sector entero.
 
     def __init__(self):
         super().__init__()
         self._filters: Dict[str, Dict[str, str]] = {}  # Lugar -> filtro de InfoJobs, según se van viendo.
         self._blocked = False
+        self._sector = ""  # Categoría de InfoJobs con más ofertas del primer puesto.
+        self._whole: Dict[str, bool] = {}  # Lugar -> si se ha leído su sector entero.
 
     def _get(self, params: Dict[str, Any]) -> str:
         time.sleep(self.PAUSE)
@@ -63,6 +69,22 @@ class InfoJobsScraper(BaseScraper):
         for item in aggregation.get("teleworking") or []:
             if "teletrabajo" in _plain(item["label"]):
                 self._filters["remoto"] = {"teleworkingIds": item["value"]}
+
+        categories = aggregation.get("category") or []
+        if categories and not self._sector:
+            self._sector = max(categories, key=lambda item: item.get("count") or 0)["value"]
+
+    def _read_sector(self, place: str, place_filter: Dict[str, str]) -> List[Dict[str, Any]]:
+        """Las ofertas del sector en ese lugar, o ninguna si no caben en `SECTOR_PAGES`."""
+        params = {"categoryIds": self._sector, **place_filter}
+        data = self._search({**params, "page": 1})
+        pages = (data.get("navigation") or {}).get("totalPages", 0)
+        self._whole[place] = self._blocked or 0 < pages <= self.SECTOR_PAGES
+        offers = list(data.get("offers") or [])
+        if self._whole[place]:
+            for number in range(2, pages + 1):
+                offers += self._search({**params, "page": number}).get("offers") or []
+        return offers
 
     def _extract_experience_hint(self, description: str, title: str) -> int:
         """Extrae años de experiencia del texto de la oferta usando regex."""
@@ -153,6 +175,13 @@ class InfoJobsScraper(BaseScraper):
                 place_filter = self._filters.get(place)
             if place_filter is None:
                 print(f"[InfoJobs] Sin ofertas de '{search_query}' en {location}")
+                continue
+            if place_filter and self._sector and place not in self._whole:
+                for offer in self._read_sector(place, place_filter):
+                    job = self._format_offer(offer, location)
+                    if job["link"]:
+                        jobs.setdefault(job["link"], job)
+            if self._whole.get(place):
                 continue
             for number in range(1, self.MAX_PAGES + 1):
                 data = self._search({"keyword": search_query, **place_filter, "page": number})

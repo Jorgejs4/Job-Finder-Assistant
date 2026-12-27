@@ -49,7 +49,7 @@ def test_mode_stated_by_the_portal(args, mode):
 
 @pytest.mark.parametrize("text, years, salary", [
     ("Experiencia requerida: 3-5 años\nSalario: 24.000 € - 39.000 € Bruto/año\nTexto con 10 años", 3, (24000, 39000)), ("Experiencia requerida: Más de 5 años\nX", 5, None),
-    ("Experiencia requerida: Sin experiencia\nSalario: 1.500 € Bruto/mes\nX", 0, None), ("Buscamos a alguien con 4 años", None, None), (None, None, None),
+    ("Experiencia requerida: Sin experiencia\nSalario: 1.500 € Bruto/mes\nX", 0, (18000, 18000)), ("Salario: 42 € - 60 € Bruto/hora\nX", None, (87360, 124800)), ("Salario: A convenir\nX", None, None), ("Buscamos a alguien con 4 años", None, None), (None, None, None),
 ])
 def test_facts_from_the_offer_sheet(text, years, salary):
     assert stated_years(text) == years and stated_salary(text) == salary
@@ -74,12 +74,12 @@ def save(client, url, title="Dev", **extra):
 
 def test_saved_offers_are_corrected_too_without_touching_your_decisions():
     client = Client()
-    save(client, "https://x.test/1", source="TecnoEmpleo", company="Acme", location="100% remoto (100% remoto)", description="**Hola**", status="Aplicado", analysis={"match_score": 50, "work_mode": "Presencial", "cover_letter": "Mi carta"})
+    save(client, "https://x.test/1", source="TecnoEmpleo", company="Acme", location="100% remoto (100% remoto)", description="**Hola**", status="Aplicado", analysis={"match_score": 50, "work_mode": "Presencial", "cover_letter": "Mi carta", "estimated_salary": 1})
     save(client, "https://x.test/2", "Vieja", location="Seville, Andalusia, Spain", archived=True, archive_reason="Archivado manualmente")
     TenantWorker(client, "u").run({})
     job, old = rows(client)["Dev"], rows(client)["Vieja"]
     assert (job["location"], job["description"], job["status"]) == ("Remoto", "Hola", "Aplicado")
-    assert job["analysis"] == {"match_score": 50, "work_mode": "Remoto", "cover_letter": "Mi carta"}
+    assert job["analysis"] == {"match_score": 50, "work_mode": "Remoto", "cover_letter": "Mi carta", "estimated_salary": 1}
     assert old["location"] == "Sevilla, Andalucía, España" and old["archive_reason"] == "Archivado manualmente"
 
 
@@ -117,3 +117,12 @@ def test_a_copy_of_what_you_discarded_does_not_come_back():
     save(client, "https://x.test/2", company="Acme", description=LONG)
     TenantWorker(client, "u").run({})
     assert [row["archive_reason"] for row in client.db["jobs"]] == ["Archivado manualmente", REPEATED_REASON]
+
+
+def test_offers_without_the_whole_sheet_are_analyzed_once_more():
+    client, scored = Client(), []
+    save(client, "https://x.test/1", analysis={"match_score": 50, "cover_letter": "Mi carta"})
+    full = {"match_score": 60, "estimated_salary": 24000, "details_pending": False}
+    for _ in range(2):
+        TenantWorker(client, "u", analyzer=lambda job, _: scored.append(job.title) or full, checker=lambda _: {}).run({})
+    assert scored == ["Dev"] and rows(client)["Dev"]["analysis"]["cover_letter"] == "Mi carta"

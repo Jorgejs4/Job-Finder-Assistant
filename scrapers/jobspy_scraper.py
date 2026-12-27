@@ -4,21 +4,7 @@ from typing import Any, Dict, List
 
 from scrapers.base_scraper import BaseScraper, block_reason
 import config
-
-
-PER_YEAR = {"hourly": 2080, "daily": 260, "weekly": 52, "monthly": 12, "yearly": 1}
-
-
-def yearly_euros(low: Any, high: Any, interval: Any, currency: Any) -> tuple[int | None, int | None]:
-    """Sueldo mínimo y máximo al año. En otra moneda o sin periodo no se puede comparar."""
-    amounts = [value for value in (low, high) if isinstance(value, (int, float)) and value > 0]
-    factor = PER_YEAR.get(interval)
-    if not amounts or not factor or currency not in ("EUR", "", None):
-        return None, None
-    # Hay anuncios que dicen «al mes» con la cifra de todo el año: 18.000 € al mes serían 216.000 al año.
-    if min(amounts) >= 10_000 and max(amounts) * factor > 150_000:
-        factor = 1
-    return round(min(amounts) * factor), round(max(amounts) * factor)
+from utils.offer_facts import yearly_euros
 
 
 class JobSpyScraper(BaseScraper):

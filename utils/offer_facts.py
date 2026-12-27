@@ -25,7 +25,21 @@ _REGIONS = {
     "AN": "Andalucía", "AR": "Aragón", "AS": "Asturias", "CB": "Cantabria", "CE": "Ceuta", "CL": "Castilla y León", "CM": "Castilla-La Mancha", "CN": "Canarias", "CT": "Cataluña",
     "EX": "Extremadura", "GA": "Galicia", "IB": "Islas Baleares", "MC": "Murcia", "MD": "Madrid", "ML": "Melilla", "NC": "Navarra", "PV": "País Vasco", "RI": "La Rioja", "VC": "Comunidad Valenciana",
 }
-_NUMBER = r"\d{1,3}(?:\.\d{3})+|\d{4,6}"
+_NUMBER = r"\d{1,3}(?:\.\d{3})+|\d+"
+_PERIODS = {"hora": "hourly", "día": "daily", "mes": "monthly", "año": "yearly"}
+PER_YEAR = {"hourly": 2080, "daily": 260, "weekly": 52, "monthly": 12, "yearly": 1}
+
+
+def yearly_euros(low: Any, high: Any, interval: Any, currency: Any) -> tuple[int | None, int | None]:
+    """Sueldo mínimo y máximo al año. En otra moneda o sin periodo no se puede comparar."""
+    amounts = [value for value in (low, high) if isinstance(value, (int, float)) and value > 0]
+    factor = PER_YEAR.get(interval)
+    if not amounts or not factor or currency not in ("EUR", "", None):
+        return None, None
+    # Hay anuncios que dicen «al mes» con la cifra de todo el año: 18.000 € al mes serían 216.000 al año.
+    if min(amounts) >= 10_000 and max(amounts) * factor > 150_000:
+        factor = 1
+    return round(min(amounts) * factor), round(max(amounts) * factor)
 
 
 def clean_line(text: str | None) -> str:
@@ -90,10 +104,12 @@ def stated_years(text: str | None) -> int | None:
 
 def stated_salary(text: str | None) -> tuple[int, int] | None:
     line = re.search(r"(?m)^Salario: (.+)$", (text or "")[:200])
-    if not line or "año" not in line.group(1).lower() or "€" not in line.group(1):
+    period = re.search(r"€.*/\s*(hora|día|mes|año)", line.group(1), re.IGNORECASE) if line else None
+    if not line or not period:
         return None
     amounts = [int(value.replace(".", "")) for value in re.findall(_NUMBER, line.group(1))]
-    return (min(amounts), max(amounts)) if amounts else None
+    low, high = yearly_euros(min(amounts), max(amounts), _PERIODS[period.group(1).lower()], "EUR")
+    return (low, high) if low and high else None
 
 
 def with_facts(job: Any, analysis: dict[str, Any]) -> dict[str, Any]:

@@ -26,7 +26,7 @@ class Portal:
         return [{"title": "Dev", "source": "Test", "description": "x", **offer} for offer in self.offers]
 
 
-def search(client, *portals, analyzer=lambda *_: {"match_score": 50}, **extra):
+def search(client, *portals, analyzer=lambda *_: {"match_score": 50, "estimated_salary": 1}, **extra):
     return TenantWorker(client, "u", scrapers=portals, analyzer=analyzer, **extra).run({})
 
 
@@ -148,7 +148,7 @@ def test_the_search_stops_before_actions_cuts_it():
 
 def test_settings_do_not_repeat_the_analysis_and_a_new_text_does():
     client, analyzed = Client(), []
-    count = lambda job, _: analyzed.append(job.description) or {"match_score": 50}
+    count = lambda job, _: analyzed.append(job.description) or {"match_score": 50, "estimated_salary": 1}
     portal = lambda text: Portal({"link": "https://x.test/1", "description": text})
     for text, config in (("uno", {}), ("uno", {"min_salary": 40000, "max_gemini_jobs": 9}), ("dos", {})):
         TenantWorker(client, "u", scrapers=[portal(text)], analyzer=count).run(config)
@@ -157,7 +157,7 @@ def test_settings_do_not_repeat_the_analysis_and_a_new_text_does():
 
 def test_reanalysis_uses_the_new_cv_and_starts_with_what_has_no_score():
     client, analyzed = Client(), []
-    count = lambda job, _: analyzed.append(job.title) or {"match_score": 50}
+    count = lambda job, _: analyzed.append(job.title) or {"match_score": 50, "estimated_salary": 1}
     TenantWorker(client, "u", scrapers=[Portal({"link": "https://x.test/1", "title": "A"})], analyzer=count, profile_key="cv-1").run({})
     save(client, "https://x.test/2", title="B")
     again = lambda key, **config: TenantWorker(client, "u", analyzer=count, profile_key=key).run({"reanalyze": True, **config})
@@ -172,7 +172,7 @@ def test_offers_left_without_analysis_are_picked_up_later():
     client, analyzed = Client(), []
     save(client, GOB("vieja-1"))
     save(client, GOB("cerrada-1"), sync_status="closed")
-    search(client, Portal(), analyzer=lambda job, _: analyzed.append(job.title) or {"match_score": 50}, checker=lambda _: {})
+    search(client, Portal(), analyzer=lambda job, _: analyzed.append(job.title) or {"match_score": 50, "estimated_salary": 1}, checker=lambda _: {})
     assert analyzed == [GOB("vieja-1")]
 
 

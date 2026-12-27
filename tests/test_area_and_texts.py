@@ -7,7 +7,7 @@ import pytest
 from scrapers.tecnobs_scraper import TecnoJobsScraper
 from tests.test_offer_filters import Client, ago
 from utils.gemini_client import GeminiClient
-from utils.offer_rules import AREA_REASON, is_remote_job, required_years
+from utils.offer_rules import AREA_REASON, is_remote_job, required_years, workplace
 from utils.tenant_repository import TenantRepository
 from worker.tenant_worker import TEXTS, TenantWorker
 
@@ -55,7 +55,7 @@ def test_short_saved_texts_are_completed_and_scored_again():
     read = []
 
     def search():
-        analyzer = lambda job, _settings: scored.append((job.title, job.description)) or {"match_score": 40, "required_experience": 1}
+        analyzer = lambda job, _settings: scored.append((job.title, job.description)) or {"match_score": 40, "required_experience": 1, "estimated_salary": 1}
         TenantWorker(client, "u", scrapers=[Portal(offer(1))], analyzer=analyzer, checker=lambda jobs: {}, sleep=lambda _: None,
                      readers={"tecnoempleo.com": lambda url: read.append(url) or (full, "open")}).run({"max_offer_experience": 2})
 
@@ -132,3 +132,19 @@ def test_every_place_gets_its_distance_and_skipped_ones_are_asked_again():
     gemini._generate = generate
     assert gemini.far_places(["Sevilla"], places) == {1, 2, 3}
     assert asked == [[True] * 5, [False, False, True, True, False]]
+
+
+@pytest.mark.parametrize("title, place", [
+    ("Ingeniería de Procesos | Cádiz (Inglés alto)", "Cádiz, España"), ("Support Agent in Malaga, Spain", "Málaga, España"), ("Cloud - A Coruña, Vigo o Sevilla", "Sevilla"),
+    ("Programador Leonés", "Sevilla"), ("Dev", "Sevilla"),
+])
+def test_the_title_says_where_the_job_is(title, place):
+    assert workplace(title, "Sevilla", ["Sevilla"]) == place
+
+
+def test_an_offer_whose_title_names_a_far_city_is_archived():
+    client = Client()
+    save(client, "Técnico - Málaga", location="Sevilla, Andalucía, España")
+    save(client, "Técnico - Málaga o Sevilla", location="Sevilla, Andalucía, España")
+    area(client, {"Málaga, España"})
+    assert [title for title, row in rows(client).items() if row["archived"]] == ["Técnico - Málaga"]

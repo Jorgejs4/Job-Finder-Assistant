@@ -16,7 +16,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from utils.gemini_client import GeminiExhausted
 from utils.offer_facts import REPEATED_REASON, clean_company, clean_line, clean_location, clean_text, repeated, stated_salary, stated_years, with_facts
-from utils.offer_rules import AREA_REASON, ELSEWHERE_REASON, OFF_PROFILE_REASON, is_remote, is_remote_job, outside_experience, required_years
+from utils.offer_rules import AREA_REASON, ELSEWHERE_REASON, OFF_PROFILE_REASON, is_remote, is_remote_job, outside_experience, required_years, workplace
 from utils.tenant_repository import Job, JobRun, TenantRepository
 from utils.workflow_config import WorkflowConfig
 from worker.availability import check_jobs, is_available, is_closed, portal as checked_portal
@@ -178,6 +178,8 @@ class TenantWorker:
             if job.archived or not is_available(job):
                 continue  # Si vuelve a salir, entrará ya limpia.
             fresh = {"description": clean_text(job.description), "analysis": with_facts(job, job.analysis) if job.analysis else job.analysis}
+            if fresh["analysis"] and "estimated_salary" not in fresh["analysis"]:  # De cuando la ficha se pedía aparte.
+                fresh["analysis"] = {**fresh["analysis"], "details_pending": True}
             changes = {field: value for field, value in fresh.items() if value != getattr(job, field)}
             if changes:
                 self._apply([job], changes)
@@ -359,18 +361,20 @@ class TenantWorker:
             if job.status == "Nuevo" and is_available(job) and (not job.archived or job.archive_reason == AREA_REASON)
         ]
 
+        where = {job.canonical_url: workplace(job.title, job.location, wanted) for job in jobs}
+
         def near(job: Job) -> bool:
-            place = (job.location or "").casefold()
+            place = where[job.canonical_url].casefold()
             return not place or any(city.casefold() in place for city in wanted) or is_remote_job(job.title, job.location, job.description)
 
-        places = sorted({job.location for job in jobs if wanted and not near(job)})
+        places = sorted({where[job.canonical_url] for job in jobs if wanted and not near(job)})
         try:
             far = {places[index] for index in self.far_places(wanted, places)} if places else set()
         except Exception as exc:
             print(f"[Zona] Sin revisar: {type(exc).__name__}")
             return
-        away = [job for job in jobs if not job.archived and job.location in far and not near(job)]
-        back = [job for job in jobs if job.archived and (job.location not in far or near(job))]
+        away = [job for job in jobs if not job.archived and where[job.canonical_url] in far and not near(job)]
+        back = [job for job in jobs if job.archived and (where[job.canonical_url] not in far or near(job))]
         self._apply(away, {"archived": True, "archive_reason": AREA_REASON}, only_new=True)
         self._apply(back, {"archived": False, "archive_reason": None})
         print(f"[Zona] {len(away)} archivadas y {len(back)} recuperadas")
@@ -484,7 +488,7 @@ class TenantWorker:
             self._hide_repeated()
             if self.checker:  # Las que se quedaron sin analizar otro día, aunque hoy no hayan salido.
                 seen = {job.id for job in saved}
-                saved += [job for job in self.saved.values() if job.id not in seen and (not job.analysis or job.id in completed) and is_available(job)]
+                saved += [job for job in self.saved.values() if job.id not in seen and (not job.analysis or job.analysis.get("details_pending") or job.id in completed) and is_available(job)]
         else:
             self._load_saved()
             self._refresh_saved()
@@ -521,6 +525,8 @@ class TenantWorker:
                 fresh = result.model_dump() if hasattr(result, "model_dump") else dict(result)
                 # Conserva lo que generaron versiones anteriores, como cartas ya escritas.
                 analysis = {**(job.analysis or {}), **fresh}
+                if "details_pending" not in fresh:
+                    analysis.pop("details_pending", None)
                 if not job.analysis:
                     analysis["scored_at"] = datetime.now(timezone.utc).isoformat()  # Así el aviso sabe cuáles son nuevas.
                 self.repo.save_analysis_cache(job.id, content_hash, self.profile_key or "", analysis)

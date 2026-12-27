@@ -10,10 +10,13 @@ import httpx
 import pandas as pd
 import pytest
 
+from types import SimpleNamespace
+
 import config
 import scrapers
 from scrapers.base_scraper import BaseScraper
 from scrapers.infojobs_scraper import InfoJobsScraper
+from scrapers.remotive_scraper import RemotiveScraper
 from scrapers.jobspy_scraper import JobSpyScraper, yearly_euros
 from scrapers.jooble_scraper import JoobleScraper
 from scrapers.linkedin_scraper import LinkedInScraper
@@ -34,8 +37,8 @@ def offer(code, **extra):
     }
 
 
-def page(offers, pages=1):
-    data = {"offers": offers, "navigation": {"totalPages": pages}, "aggregation": {"province": PROVINCES, "teleworking": TELEWORK}}
+def page(offers, pages=1, categories=()):
+    data = {"offers": offers, "navigation": {"totalPages": pages}, "aggregation": {"province": PROVINCES, "teleworking": TELEWORK, "category": [{"value": value, "count": count} for value, count in categories]}}
     return f"<script>window.__INITIAL_PROPS__ = JSON.parse({json.dumps(json.dumps(data))});</script>"
 
 
@@ -76,6 +79,29 @@ def test_infojobs_whole_country_and_unknown_place():
     portal = Portal(page([offer("a")]), page([offer("b")]))
     assert len(portal.scrape_jobs("programador", ["España"])) == 1
     assert portal.scrape_jobs("programador", ["Atlantis"]) == []
+
+
+def test_infojobs_reads_the_whole_sector_once_when_it_fits():
+    portal = Portal(page([], categories=[("190", 10), ("150", 155)]), page([offer("a")], 3), page([offer("b")], 3), page([offer("c")], 3))
+    assert len(portal.scrape_jobs("programador", ["Sevilla"])) == 3
+    assert portal.scrape_jobs("analista", ["Sevilla"]) == []
+    assert [(p.get("keyword"), p.get("categoryIds"), p.get("provinceIds"), p.get("page")) for p in portal.asked] == [("programador", None, None, None)] + [(None, "150", "43", n) for n in (1, 2, 3)]
+    assert not portal.blocked
+
+
+def test_infojobs_searches_each_role_when_the_sector_is_too_big():
+    portal = Portal(page([], categories=[("150", 9)]), page([offer("a")], 90), page([offer("b")]), page([offer("c")]))
+    assert [len(portal.scrape_jobs(role, ["Valencia"])) for role in ("programador", "analista")] == [2, 1]
+    assert [p.get("keyword") for p in portal.asked] == ["programador", None, "programador", "analista"]
+
+
+def test_remotive_is_read_once_and_says_what_is_not_for_spain():
+    zones = ["Worldwide", "USA", "USA, Canada, Europe, APAC"]
+    answer = SimpleNamespace(raise_for_status=lambda: answer, json=lambda: {"jobs": [{"title": f"Dev {n}", "url": f"https://remotive.com/{n}", "candidate_required_location": zone} for n, zone in enumerate(zones)]})
+    portal, asked = RemotiveScraper(), []
+    portal.client = SimpleNamespace(get=lambda url: asked.append(url) or answer)
+    jobs = portal.scrape_jobs("Dev", ["Sevilla"]) + portal.scrape_jobs("Analista", ["Sevilla"])
+    assert len(asked) == 1 and [(job["location"], job["elsewhere"]) for job in jobs] == [("Remoto", False), ("Remoto (USA)", True), ("Remoto (USA, Canada, Europe, APAC)", False)]
 
 
 def test_infojobs_salary_only_when_yearly():

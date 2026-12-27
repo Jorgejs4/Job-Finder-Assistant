@@ -1,73 +1,51 @@
 import re
-from typing import List, Dict, Any
+from typing import Any, Dict, List
+
 import httpx
+
 from scrapers.base_scraper import BaseScraper
-import config
+
+# El buscador entero trabaja con España: vale lo que se pueda hacer desde aquí.
+_OPEN = re.compile(r"worldwide|anywhere|global|europe|\bemea\b|\beu\b|spain", re.IGNORECASE)
 
 
 class RemotiveScraper(BaseScraper):
+    """Lee la API pública de Remotive, que solo tiene teletrabajo y muy pocas ofertas.
+
+    Pide no consultarla más de cuatro veces al día: se lee entera una vez por búsqueda. Las que no se
+    pueden aceptar desde España salen marcadas con `elsewhere`; las de otro sector las quita el buscador.
     """
-    Scraper de Remotive.io usando su API JSON pública.
-    Ofertas de empleo remoto en tech.
-    """
+
     portals = ["Remotive"]
+    URL = "https://remotive.com/api/remote-jobs"
+
+    def __init__(self):
+        super().__init__()
+        self._read = False
+
+    def _format(self, item: Dict[str, Any]) -> Dict[str, Any]:
+        zone = (item.get("candidate_required_location") or "Worldwide").strip()
+        return {
+            "title": item["title"],
+            "company": item.get("company_name") or "No especificada",
+            "location": "Remoto" if re.fullmatch(r"worldwide|anywhere", zone, re.IGNORECASE) else f"Remoto ({zone})",
+            "link": item["url"],
+            "description": item.get("description") or "",
+            "date_posted": (item.get("publication_date") or "")[:10] or "Reciente",
+            "source": "Remotive",
+            "is_remote": True,
+            "elsewhere": not _OPEN.search(zone),
+        }
 
     def scrape_jobs(self, search_query: str, locations: List[str]) -> List[Dict[str, Any]]:
-        print(f"[Remotive] Buscando ofertas para '{search_query}'...")
-        jobs = []
-
-        search_locations = locations if locations else ["remoto"]
-        is_remote_search = any(loc.lower() in ("remoto", "remote") for loc in search_locations)
-
-        if not is_remote_search:
-            print("[Remotive] Solo ofrece empleo remoto. Saltando.")
+        if self._read:
             return []
-
+        self._read = True
+        jobs: List[Dict[str, Any]] = []
         try:
-            params = {
-                "category": config.REMOTIVE_CATEGORY,
-                "search": search_query,
-                "limit": str(config.MAX_JOBS_PER_SCRAPER)
-            }
-            response = self.client.get("https://remotive.com/api/remote-jobs", params=params)
-            if response.status_code != 200:
-                print(f"[Remotive] Error en API ({response.status_code})")
-                return []
-
-            data = response.json()
-            all_jobs = data.get("jobs", [])
-
-            keywords = search_query.lower().split()
-            for item in all_jobs:
-                title = item.get("title", "")
-                company = item.get("company_name", "")
-                desc = item.get("description", "")
-                title_lower = title.lower()
-                desc_lower = desc.lower()
-
-                if not any(kw in title_lower or kw in desc_lower for kw in keywords):
-                    continue
-
-                link = item.get("url", "")
-                required_location = item.get("candidate_required_location", "Worldwide")
-
-                date_posted = item.get("publication_date", "")[:10]
-                if not date_posted:
-                    date_posted = "Reciente"
-
-                jobs.append({
-                    "title": title,
-                    "company": company if company else "No especificada",
-                    "location": required_location if required_location else "Remote",
-                    "link": link,
-                    "description": desc,
-                    "date_posted": date_posted,
-                    "source": "Remotive"
-                })
-
-            print(f"[Remotive] {len(jobs)} ofertas relevantes encontradas.")
-
-        except Exception as e:
-            print(f"[Remotive] Error: {e}")
-
+            jobs = [self._format(item) for item in self.client.get(self.URL).raise_for_status().json()["jobs"]]
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            self.problem = f"error de conexión: {type(exc).__name__}" if isinstance(exc, httpx.HTTPError) else "la API ha cambiado de formato"
+            self.blocked["Remotive"] = self.problem
+        print(f"[Remotive] {len(jobs)} ofertas")
         return jobs
