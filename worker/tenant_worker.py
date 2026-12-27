@@ -19,6 +19,7 @@ from utils.offer_rules import ELSEWHERE_REASON, OFF_PROFILE_REASON, outside_expe
 from utils.tenant_repository import Job, JobRun, TenantRepository
 from utils.workflow_config import WorkflowConfig
 from worker.availability import check_jobs, is_available, is_closed, portal as checked_portal
+from worker.notices import notify
 from worker.private_logs import run_private, workflow_inputs
 
 
@@ -126,6 +127,7 @@ class TenantWorker:
         profile_key: str | None = None,
         checker: Callable[[Iterable[Job]], dict[str, str]] | None = None,
         read_offer: Callable[[str], tuple[str, str]] | None = None,
+        notifier: Callable[[TenantRepository, list[Job], WorkflowConfig], tuple[int, str]] | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
     ):
@@ -136,6 +138,7 @@ class TenantWorker:
         self.profile_key = profile_key
         self.checker = checker
         self.read_offer = read_offer
+        self.notifier = notifier
         self.sleep = sleep
         self.clock = clock
         self.saved: dict[str, Job] = {}  # Lo guardado, por enlace. Se lee una vez: son decenas de MB.
@@ -309,12 +312,24 @@ class TenantWorker:
         progress: dict[str, Any] = {"stats": {}, "errors": []}
         try:
             self._run(run, settings, do_reanalyze, started, progress)
+            self._notify(settings, progress)
         except BaseException as exc:  # También cuando Actions la corta o se cancela a mano.
             reason = str(exc) if isinstance(exc, Exception) else "Se cortó antes de terminar"
             self.repo.finish_run(run.id, status="failed", stats=progress["stats"], errors=[*progress["errors"], reason])
             raise
         self.repo.finish_run(run.id, status="completed", stats=progress["stats"], errors=progress["errors"])
         return {**progress["stats"], "errors": len(progress["errors"])}
+
+    def _notify(self, settings: WorkflowConfig, progress: dict[str, Any]) -> None:
+        """Un aviso que falla no estropea la búsqueda."""
+        if not self.notifier:
+            return
+        try:
+            progress["stats"]["notified"], problem = self.notifier(self.repo, list(self.saved.values()), settings)
+        except Exception as exc:
+            problem = type(exc).__name__
+        if problem:
+            progress["errors"].append(f"Telegram: no se pudo enviar el aviso ({problem})")
 
     def _run(self, run: JobRun, settings: WorkflowConfig, do_reanalyze: bool, started: float, progress: dict[str, Any]) -> None:
         collected: list[dict[str, Any]] = []
@@ -383,7 +398,10 @@ class TenantWorker:
                 fresh = result.model_dump() if hasattr(result, "model_dump") else dict(result)
                 # Conserva lo que generaron versiones anteriores, como cartas ya escritas.
                 analysis = {**(job.analysis or {}), **fresh}
+                if not job.analysis:
+                    analysis["scored_at"] = datetime.now(timezone.utc).isoformat()  # Así el aviso sabe cuáles son nuevas.
                 self.repo.save_analysis_cache(job.id, content_hash, self.profile_key or "", analysis)
+                job.analysis = analysis
                 stats["analyzed"] += 1
                 failures = 0
             except GeminiExhausted as exc:
@@ -532,6 +550,7 @@ def main() -> dict[str, int]:
         off_profile=lambda titles: gemini.off_profile_titles(profession, titles),
         profile_key=_hash(text),
         checker=check_jobs,
+        notifier=notify,
         read_offer=next(scraper.read_offer for scraper in scrapers if isinstance(scraper, LinkedInScraper)),
     )
     return worker.run(settings)
