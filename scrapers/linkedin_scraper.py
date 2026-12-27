@@ -1,4 +1,6 @@
+import math
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List
 
 import httpx
@@ -16,6 +18,9 @@ class LinkedInScraper(BaseScraper):
     de todos, y tras un corte se espera y se sigue donde iba. Gastadas las esperas, se deja hasta
     la siguiente búsqueda. La lista no trae el texto de cada oferta: `read_offer` lo lee aparte,
     para pedir solo el de las que interesan.
+
+    De cada consulta ya completada (`last`) solo se pide lo publicado desde entonces: repetir el
+    último mes cada 12 horas gastaba en ofertas ya guardadas las consultas que LinkedIn admite.
     """
 
     portals = ["LinkedIn"]
@@ -23,11 +28,14 @@ class LinkedInScraper(BaseScraper):
     COOLDOWN = 90  # Segundos de espera tras un corte.
     MAX_WAITS = 4  # Esperas al buscar y, aparte, al leer textos.
     MAX_JOBS = 20  # Por puesto y lugar.
+    MARGIN = timedelta(hours=24)  # LinkedIn tarda en listar algunas ofertas: las ventanas se pisan.
     DISTANCE = 25  # Millas, lo mismo que usa la web de LinkedIn.
 
-    def __init__(self, *, search: Callable[..., Any] | None = None, sleep: Callable[[float], None] = time.sleep):
+    def __init__(self, *, last: Dict[str, str] | None = None, search: Callable[..., Any] | None = None, sleep: Callable[[float], None] = time.sleep):
         super().__init__()
         self._search, self._sleep = search, sleep
+        self._last = last or {}
+        self.searched: Dict[str, tuple[str, set[str]]] = {}  # Consulta completada -> cuándo y qué ofertas dio.
         self._started = self._stopped = False
         self._waits = {"search": self.MAX_WAITS, "text": self.MAX_WAITS}
 
@@ -39,6 +47,13 @@ class LinkedInScraper(BaseScraper):
         self._sleep(self.COOLDOWN)
         return True
 
+    def _hours(self, key: str) -> int:
+        """Antigüedad máxima de las ofertas que se piden en esta consulta."""
+        if key not in self._last:
+            return config.JOBSPY_HOURS_OLD
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(self._last[key]) + self.MARGIN
+        return min(config.JOBSPY_HOURS_OLD, math.ceil(age / timedelta(hours=1)))
+
     def _page(self, **kwargs: Any) -> Any:
         if self._search is None:
             from jobspy import scrape_jobs
@@ -46,7 +61,7 @@ class LinkedInScraper(BaseScraper):
         if self._started:
             self._sleep(self.PAUSE)
         self._started = True
-        return self._search(site_name=["linkedin"], distance=self.DISTANCE, hours_old=config.JOBSPY_HOURS_OLD, verbose=0, **kwargs)
+        return self._search(site_name=["linkedin"], distance=self.DISTANCE, verbose=0, **kwargs)
 
     def scrape_jobs(self, search_query: str, locations: List[str]) -> List[Dict[str, Any]]:
         jobs: Dict[str, Dict[str, Any]] = {}
@@ -55,11 +70,13 @@ class LinkedInScraper(BaseScraper):
             # JobSpy no sabe filtrar LinkedIn por teletrabajo: se pide en el texto y dentro de España.
             query = f"{search_query} remoto" if remote else search_query
             location = "España" if remote else config.get_location_for("linkedin", place)
+            key, started, links = f"{query} | {location}", datetime.now(timezone.utc).isoformat(), set()
             read = 0
             while not self._stopped and read < self.MAX_JOBS:
-                frame = self._page(search_term=query, location=location, results_wanted=self.MAX_JOBS - read, offset=read)
+                frame = self._page(search_term=query, location=location, results_wanted=self.MAX_JOBS - read, offset=read, hours_old=self._hours(key))
                 read += len(frame)
                 for row in frame.astype(object).where(frame.notna(), None).to_dict("records"):
+                    links.add(row["job_url"])
                     jobs.setdefault(row["job_url"], {
                         "title": row["title"],
                         "company": row["company"] or "No especificada",
@@ -71,10 +88,12 @@ class LinkedInScraper(BaseScraper):
                     })
                 error = frame.attrs.get("errors", {}).get("linkedin")
                 if not error:
+                    self.searched[key] = started, links
                     break
                 if not self._wait("search"):
                     self._stopped = True
                     self.blocked["LinkedIn"] = block_reason(error)
+        self.problem = "" if jobs or not self._last else "nada nuevo desde la última búsqueda"
         print(f"[LinkedIn] {len(jobs)} ofertas")
         return list(jobs.values())
 

@@ -337,6 +337,14 @@ class TenantRepository:
     def list_runs(self) -> list[JobRun]:
         return [JobRun.model_validate(row) for row in self._execute_paged(self._query("job_runs"), "listar ejecuciones")]
 
+    def last_searches(self) -> dict[str, str]:
+        """Cuándo se completó por última vez cada consulta, según las búsquedas anteriores."""
+        last: dict[str, str] = {}
+        for run in self.list_runs():
+            for key, moment in (run.stats.get("searched") or {}).items():
+                last[key] = max(last.get(key, ""), moment)
+        return last
+
     def get_run(self, run_id: str) -> JobRun | None:
         rows = self._execute(self._query("job_runs").eq("id", str(run_id)), "leer ejecución")
         return self._one(rows, JobRun)

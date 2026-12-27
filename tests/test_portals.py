@@ -4,6 +4,7 @@ import importlib
 import inspect
 import json
 import pkgutil
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pandas as pd
@@ -158,6 +159,31 @@ def test_linkedin_waits_and_goes_on_where_it_was(monkeypatch):
     # Sin esperas, no insiste más en toda la búsqueda.
     assert portal.scrape_jobs("y", ["Sevilla"]) == [] and portal.scrape_jobs("z", ["Sevilla"]) == []
     assert len(asked) == 3 and portal.blocked == {"LinkedIn": "ha cortado por demasiadas consultas"}
+
+
+def test_linkedin_only_asks_for_what_is_new_since_each_query_was_completed():
+    url, now = "https://www.linkedin.com/jobs/view/{}".format, datetime.now(timezone.utc)
+    portal, asked, _ = linkedin(listing("linkedin", {"job_url": url(1)}), listing("linkedin"), listing("linkedin"), listing("linkedin", error="response status code 429"))
+    portal._waits["search"] = 0
+    place = "Sevilla, Andalucía, España"
+    portal._last = {f"a | {place}": (now - timedelta(hours=12)).isoformat(), f"b | {place}": (now - timedelta(days=90)).isoformat()}
+    for role in "abcd":
+        portal.scrape_jobs(role, ["Sevilla"])
+    # Hace 12 horas más el margen; hace mucho y nunca, el mes entero.
+    assert [call["hours_old"] for call in asked] == [37, 720, 720, 720]
+    # La cortada no cuenta como hecha.
+    assert {key: links for key, (_, links) in portal.searched.items()} == {f"a | {place}": {url(1)}, f"b | {place}": set(), f"c | {place}": set()}
+
+
+def test_a_query_with_postponed_offers_is_asked_again():
+    client, moment = Client(), "2026-12-27T08:00:00+00:00"
+    url = "https://www.linkedin.com/jobs/view/{}".format
+    portal = Fake("LinkedIn", [{"title": "Dev", "link": url(n), "source": "LinkedIn", "description": ""} for n in (1, 2, 3)])
+    portal.searched = {"leída": (moment, {url(1)}), "cerrada": (moment, {url(2)}), "sin texto": (moment, {url(1), url(3)})}
+    replies = {url(1): ("Texto. " * 50, "open"), url(2): ("", "closed"), url(3): ("", "unknown")}
+    counts = TenantWorker(client, "u", scrapers=[portal], read_offer=replies.get, sleep=lambda _: None).run({"locations": ["Sevilla"]})
+    assert TenantRepository(client, "u").last_searches() == {"leída": moment, "cerrada": moment}
+    assert all(isinstance(value, int) for value in counts.values())  # Lo que se devuelve sale en un registro público.
 
 
 def test_linkedin_waits_to_read_a_text_even_if_the_search_was_cut():

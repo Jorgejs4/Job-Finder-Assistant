@@ -141,6 +141,7 @@ class TenantWorker:
         self.notifier = notifier
         self.sleep = sleep
         self.clock = clock
+        self.postponed: set[str] = set()  # Enlaces de ofertas nuevas que se quedaron sin texto.
         self.saved: dict[str, Job] = {}  # Lo guardado, por enlace. Se lee una vez: son decenas de MB.
 
     def _apply(self, jobs: list[Job], updates: dict[str, Any], *, only_new: bool = False) -> None:
@@ -262,7 +263,9 @@ class TenantWorker:
             if text or old:
                 job.description = text or None
                 ready.append(job)
-        print(f"[Textos] {read} leídos y {len(jobs) - len(ready)} ofertas aplazadas")
+            else:
+                self.postponed.add(job.canonical_url)
+        print(f"[Textos] {read} leídos y {len(self.postponed)} ofertas aplazadas")
         return ready
 
     @staticmethod
@@ -318,7 +321,8 @@ class TenantWorker:
             self.repo.finish_run(run.id, status="failed", stats=progress["stats"], errors=[*progress["errors"], reason])
             raise
         self.repo.finish_run(run.id, status="completed", stats=progress["stats"], errors=progress["errors"])
-        return {**progress["stats"], "errors": len(progress["errors"])}
+        counts = {key: value for key, value in progress["stats"].items() if key != "searched"}  # Las consultas dicen tu profesión: no van al registro público.
+        return {**counts, "errors": len(progress["errors"])}
 
     def _notify(self, settings: WorkflowConfig, progress: dict[str, Any]) -> None:
         """Un aviso que falla no estropea la búsqueda."""
@@ -334,6 +338,7 @@ class TenantWorker:
     def _run(self, run: JobRun, settings: WorkflowConfig, do_reanalyze: bool, started: float, progress: dict[str, Any]) -> None:
         collected: list[dict[str, Any]] = []
         completed_sources: set[str] = set()
+        searched: dict[str, str] = {}
         errors: list[str] = progress["errors"]
         if not do_reanalyze:
             found = self._read_portals(settings.locations)
@@ -361,6 +366,9 @@ class TenantWorker:
             self._match_saved(jobs)
             observed_urls = {job.canonical_url for job in jobs}
             saved = self.repo.sync_jobs(run.id, self._add_texts(self._drop_off_profile(self._drop_elsewhere(jobs))), self.saved)
+            # Una consulta con ofertas aplazadas no cuenta como hecha: la próxima vez hay que volver a verlas.
+            for scraper in self.scrapers:
+                searched.update({key: moment for key, (moment, links) in getattr(scraper, "searched", {}).items() if not links & self.postponed})
             self.saved.update({job.canonical_url: job for job in saved})
             self.repo.mark_missing(observed_urls, completed_sources, self.saved.values())
             self._refresh_saved()
@@ -373,6 +381,8 @@ class TenantWorker:
             saved = [job for job in self.saved.values() if not self.checker or is_available(job)]
 
         stats = progress["stats"] = {"found": len(saved), "analyzed": 0, "cached": 0}
+        if searched:
+            stats["searched"] = searched
         failures = waiting = 0  # Fallos seguidos de Gemini y ofertas que se quedan esperando.
         late = False
         limit = settings.reanalysis_limit if do_reanalyze else settings.max_gemini_jobs
@@ -511,7 +521,7 @@ def main() -> dict[str, int]:
     print(f"[Perfil] Consultas de puestos ({len(roles)}): {', '.join(roles)}")
 
     scraper_classes = [
-        InfoJobsScraper, LinkedInScraper, RemotiveScraper,
+        InfoJobsScraper, lambda: LinkedInScraper(last=repository.last_searches()), RemotiveScraper,
         TecnoJobsScraper, GetOnBoardScraper,
     ]
     if JoobleScraper.available():
@@ -537,6 +547,10 @@ def main() -> dict[str, int]:
         @property
         def blocked(self):
             return self.scraper.blocked
+
+        @property
+        def searched(self):
+            return getattr(self.scraper, "searched", {})
 
         def scrape_jobs(self, _query, locations):
             return self.scraper.scrape_jobs(self.role, locations)
