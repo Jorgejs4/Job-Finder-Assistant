@@ -32,10 +32,10 @@ describe("solicitar hoy", () => {
 describe("requisitos", () => {
   it("distingue un análisis antiguo de una oferta sin requisitos y tolera datos raros", () => {
     expect([toRequirements(undefined), toRequirements(null), toRequirements([])]).toEqual([null, null, []]);
-    expect(toRequirements([null, {}, { text: "Python", met: "sí" }])).toEqual([{ text: "Python", essential: false, met: false, evidence: "" }]);
+    expect(toRequirements([null, {}, { text: "Python", met: "sí" }])).toEqual([{ text: "Python", essential: false, met: false, evidence: "", missing: "" }]);
   });
   it("separa lo que falta según sea imprescindible o no", () => {
-    const item = (text: string, essential: boolean, met: boolean) => ({ text, essential, met, evidence: "" });
+    const item = (text: string, essential: boolean, met: boolean) => ({ text, essential, met, evidence: "", missing: "" });
     const groups = groupRequirements([item("a", true, true), item("b", true, false), item("c", false, false), item("d", false, true)]);
     expect(Object.values(groups).map((items) => items.map(({ text }) => text))).toEqual([["a", "d"], ["b"], ["c"]]);
   });

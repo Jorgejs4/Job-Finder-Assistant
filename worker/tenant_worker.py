@@ -130,8 +130,12 @@ def job_years(job: Job) -> int | None:
     return years if isinstance(years, int) else (job.raw_data or {}).get("required_years")
 
 
+NOTHING = ("", "nada", "ninguna", "ninguno", "no falta nada")
+ANALYSIS_RULES = 2  # Se sube cuando cambia lo que se pide a la IA: las ofertas que ves se vuelven a analizar una vez.
+
+
 def proven(requirements: list[dict[str, Any]], cv_text: str) -> list[dict[str, Any]]:
-    """Requisitos de la oferta. Solo se da por cumplido lo que la IA demuestra con una frase que está en el CV."""
+    """Requisitos de la oferta. Solo se da por cumplido lo que la IA demuestra entero con una frase que está en el CV."""
     plain = lambda text: " ".join(re.findall(r"[^\W_]+", text.casefold()))
     cv = f" {plain(cv_text)} "
 
@@ -147,10 +151,15 @@ def proven(requirements: list[dict[str, Any]], cv_text: str) -> list[dict[str, A
 
     checked: dict[str, dict[str, Any]] = {}
     for item in requirements:
-        text, evidence = clean_line(item["text"]), clean_line(item["evidence"])
-        met = bool(item["met"]) and quoted(evidence)
+        text, evidence, missing = (clean_line(item[name]) for name in ("text", "evidence", "missing"))
+        real = quoted(evidence)
+        if not real or plain(missing) in NOTHING:
+            missing = ""
         if text:
-            checked.setdefault(plain(text), {"text": text, "essential": bool(item["essential"]), "met": met, "evidence": evidence if met else ""})
+            checked.setdefault(plain(text), {
+                "text": text, "essential": bool(item["essential"]), "met": bool(item["met"]) and real and not missing,
+                "evidence": evidence if real else "", "missing": missing,
+            })
     return list(checked.values())
 
 
@@ -160,7 +169,7 @@ def analyze_job(gemini: Any, cv_text: str, job: Job, settings: WorkflowConfig) -
     if analysis["required_experience"] < 0:
         analysis["required_experience"] = None
     analysis["requirements"] = proven(analysis.get("requirements") or [], cv_text)
-    return {**with_facts(job, analysis), "details_pending": False}  # Hay análisis antiguos a los que les faltaban los detalles.
+    return {**with_facts(job, analysis), "rules": ANALYSIS_RULES, "details_pending": False}  # Hay análisis antiguos a los que les faltaban los detalles.
 
 
 class TenantWorker:
@@ -178,7 +187,7 @@ class TenantWorker:
         readers: dict[str, Callable[[str], tuple[str, str]]] | None = None,
         notifier: Callable[[TenantRepository, list[Job], WorkflowConfig], tuple[int, str]] | None = None,
         profile: dict[str, Any] | None = None,
-        wanted: Iterable[str] = (),
+        rules: int = 0,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
     ):
@@ -194,7 +203,7 @@ class TenantWorker:
         self.misses: dict[str, int] = {}
         self.notifier = notifier
         self.profile = profile  # Se guarda con la búsqueda para que la siguiente busque lo mismo.
-        self.wanted = tuple(wanted)  # Datos que debe traer cada análisis: a los guardados antes de pedirlos les faltan.
+        self.rules = rules  # Los análisis hechos con reglas anteriores están incompletos.
         self.run_id: str | None = None
         self._reported = float("-inf")
         self._report_lock = threading.Lock()
@@ -204,7 +213,7 @@ class TenantWorker:
         self.saved: dict[str, Job] = {}  # Lo guardado, por enlace. Se lee una vez: son decenas de MB.
 
     def _incomplete(self, job: Job) -> bool:
-        return not job.analysis or bool(job.analysis.get("details_pending")) or any(name not in job.analysis for name in self.wanted)
+        return not job.analysis or bool(job.analysis.get("details_pending")) or job.analysis.get("rules", 0) < self.rules
 
     def _report(self, phase: str, done: int = 0, total: int = 0, found: int = 0, *, now: bool = False) -> None:
         """Cuenta a la web por dónde va. Si falla, la búsqueda sigue."""
@@ -800,7 +809,7 @@ def _build(client: Any, user_id: str, settings: WorkflowConfig) -> TenantWorker:
         checker=check_jobs,
         notifier=notify,
         profile=profile,
-        wanted=("requirements",),
+        rules=ANALYSIS_RULES,
         far_places=gemini.far_places,
         readers={name: scraper.read_offer for scraper in scrapers for name in TEXTS if name == f"{scraper.portals[0].lower()}.com"},
     )

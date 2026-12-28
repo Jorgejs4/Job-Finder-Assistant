@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from utils.gemini_client import OfferAnalysis
 from utils.tenant_repository import Job
 from utils.workflow_config import WorkflowConfig
-from worker.tenant_worker import TenantWorker, _hash, analyze_job, proven
+from worker.tenant_worker import TenantWorker, _hash, ANALYSIS_RULES, analyze_job, proven
 
 
 class FakeGemini:
@@ -81,8 +81,8 @@ CV = """Prácticas en Acme (2025 - 2026)
 Inglés B2"""
 
 
-def requirement(evidence, met=True, text="Python", essential=True):
-    return {"text": text, "essential": essential, "met": met, "evidence": evidence}
+def requirement(evidence, met=True, text="Python", essential=True, missing=""):
+    return {"text": text, "essential": essential, "met": met, "evidence": evidence, "missing": missing}
 
 
 def test_a_requirement_is_met_only_with_words_from_the_cv():
@@ -98,6 +98,14 @@ def test_a_requirement_is_met_only_with_words_from_the_cv():
     assert not proven([requirement("Inglés B2", met=False)], CV)[0]["met"]
 
 
+def test_a_requirement_with_a_missing_part_is_not_met():
+    half = proven([requirement("Inglés B2", missing="nivel C1", text="Inglés C1")], CV)[0]
+    assert (half["met"], half["evidence"], half["missing"]) == (False, "Inglés B2", "nivel C1")
+    assert proven([requirement("Inglés B2", missing="Nada.")], CV)[0]["met"]
+    invented = proven([requirement("Inglés C1", missing="nivel C2")], CV)[0]  # Sin frase real no se enseña nada.
+    assert (invented["met"], invented["evidence"], invented["missing"]) == (False, "", "")
+
+
 def test_requirements_are_not_repeated_or_empty():
     items = [requirement("Inglés B2", text="Inglés B2"), requirement("", text="inglés  b2."), requirement("", text=" ")]
     assert [item["text"] for item in proven(items, CV)] == ["Inglés B2"]
@@ -105,7 +113,7 @@ def test_requirements_are_not_repeated_or_empty():
 
 def test_old_analyses_get_what_they_lack_once():
     def search(job, gemini):
-        worker = TenantWorker(None, "u1", analyzer=lambda j, s: analyze_job(gemini, "cv", j, s), wanted=("requirements",))
+        worker = TenantWorker(None, "u1", analyzer=lambda j, s: analyze_job(gemini, "cv", j, s), rules=ANALYSIS_RULES)
         worker.repo = FakeRepo([job])
         worker.run(WorkflowConfig(max_offer_experience=2, reanalyze=True))
 
