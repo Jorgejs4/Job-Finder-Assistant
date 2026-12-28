@@ -43,7 +43,14 @@ export default function Studio({ email, jobId }: { email: string; jobId: string 
   const load = () => run("load", async () => {
     const loaded = await api<StudioData>(url);
     dispatch({ type: "loaded", data: loaded });
-    setLanguage(loaded.versions[0]?.language ?? (looksEnglish(loaded.offerText) ? "en" : "es"));
+    const chosen = loaded.versions[0]?.language ?? (looksEnglish(loaded.offerText) ? "en" : "es");
+    setLanguage(chosen);
+    // «Crear CV» llega con `?crear`: se quita de la dirección para que recargar no cree otro.
+    if (!new URLSearchParams(window.location.search).has("crear")) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    if (!loaded.base || loaded.versions.some((version) => version.kind === "cv")) return;
+    dispatch({ type: "started", task: "generate" });
+    await send({ action: "generate", kind: "cv", language: chosen });
   });
   useEffect(() => { void load(); }, [jobId]);
   useEffect(() => {

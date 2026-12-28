@@ -8,6 +8,7 @@ import RunProgress from "./panel/progress";
 import Runs from "./panel/runs";
 import Settings from "./panel/settings";
 import Stats from "./panel/stats";
+import Today from "./panel/today";
 import { isActive } from "../lib/jobs/runs";
 import Shell, { isTab, tabLabels, type Tab } from "./shell";
 
@@ -50,6 +51,7 @@ export default function Dashboard({ email, initialTab }: { email: string; initia
       <p>No se toca lo que archivaste a mano ni tus candidaturas. Puedes desarchivar cualquiera después.</p>
       <div className="actions"><button className="button primary" disabled={busy} onClick={() => refilter(true)}>{busy ? "Aplicando…" : "Aplicar filtro"}</button><button className="button secondary" disabled={busy} onClick={() => setPlan(null)}>Cancelar</button></div></div>}
     {(tab === "active" || tab === "unanalyzed" || tab === "archived") && <Offers key={tab} view={tab} range={range} checking={checking} onOpen={setOpened} {...shared} />}
+    {tab === "today" && (pending || <Today range={range} {...shared} goToOffers={() => open("active")} />)}
     {tab === "applications" && <Board {...shared} goToOffers={() => open("active")} />}
     {tab === "stats" && <Stats jobs={jobs} skills={panel?.skills ?? null} loading={loading} />}
     {tab === "runs" && (pending || <Runs runs={panel!.runs} schedule={panel!.schedule} busy={busy} onSearch={() => launch("search")} />)}

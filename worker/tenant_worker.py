@@ -130,11 +130,36 @@ def job_years(job: Job) -> int | None:
     return years if isinstance(years, int) else (job.raw_data or {}).get("required_years")
 
 
+def proven(requirements: list[dict[str, Any]], cv_text: str) -> list[dict[str, Any]]:
+    """Requisitos de la oferta. Solo se da por cumplido lo que la IA demuestra con una frase que está en el CV."""
+    plain = lambda text: " ".join(re.findall(r"[^\W_]+", text.casefold()))
+    cv = f" {plain(cv_text)} "
+
+    def quoted(evidence: str) -> bool:
+        words = plain(evidence).split()
+        if not words:
+            return False
+        if f" {' '.join(words)} " in cv:
+            return True
+        # Al copiar una frase larga puede saltarse alguna palabra.
+        runs = [f" {' '.join(words[index:index + 3])} " for index in range(len(words) - 2)]
+        return len(runs) > 1 and sum(run in cv for run in runs) >= 0.7 * len(runs)
+
+    checked: dict[str, dict[str, Any]] = {}
+    for item in requirements:
+        text, evidence = clean_line(item["text"]), clean_line(item["evidence"])
+        met = bool(item["met"]) and quoted(evidence)
+        if text:
+            checked.setdefault(plain(text), {"text": text, "essential": bool(item["essential"]), "met": met, "evidence": evidence if met else ""})
+    return list(checked.values())
+
+
 def analyze_job(gemini: Any, cv_text: str, job: Job, settings: WorkflowConfig) -> dict[str, Any]:
     """Encaje, salario, experiencia y consejos. El CV y la carta se crean bajo demanda en la web."""
     analysis = gemini.analyze_offer(cv_text, job.title, job.description or job.title, settings.years_of_experience, job.location or "").model_dump()
     if analysis["required_experience"] < 0:
         analysis["required_experience"] = None
+    analysis["requirements"] = proven(analysis.get("requirements") or [], cv_text)
     return {**with_facts(job, analysis), "details_pending": False}  # Hay análisis antiguos a los que les faltaban los detalles.
 
 
@@ -153,6 +178,7 @@ class TenantWorker:
         readers: dict[str, Callable[[str], tuple[str, str]]] | None = None,
         notifier: Callable[[TenantRepository, list[Job], WorkflowConfig], tuple[int, str]] | None = None,
         profile: dict[str, Any] | None = None,
+        wanted: Iterable[str] = (),
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
     ):
@@ -168,6 +194,7 @@ class TenantWorker:
         self.misses: dict[str, int] = {}
         self.notifier = notifier
         self.profile = profile  # Se guarda con la búsqueda para que la siguiente busque lo mismo.
+        self.wanted = tuple(wanted)  # Datos que debe traer cada análisis: a los guardados antes de pedirlos les faltan.
         self.run_id: str | None = None
         self._reported = float("-inf")
         self._report_lock = threading.Lock()
@@ -175,6 +202,9 @@ class TenantWorker:
         self.clock = clock
         self.postponed: set[str] = set()  # Enlaces de ofertas nuevas que se quedaron sin texto.
         self.saved: dict[str, Job] = {}  # Lo guardado, por enlace. Se lee una vez: son decenas de MB.
+
+    def _incomplete(self, job: Job) -> bool:
+        return not job.analysis or bool(job.analysis.get("details_pending")) or any(name not in job.analysis for name in self.wanted)
 
     def _report(self, phase: str, done: int = 0, total: int = 0, found: int = 0, *, now: bool = False) -> None:
         """Cuenta a la web por dónde va. Si falla, la búsqueda sigue."""
@@ -540,7 +570,7 @@ class TenantWorker:
             self._hide_repeated()
             if self.checker:  # Las que se quedaron sin analizar otro día, aunque hoy no hayan salido.
                 seen = {job.id for job in saved}
-                saved += [job for job in self.saved.values() if job.id not in seen and (not job.analysis or job.analysis.get("details_pending") or job.id in completed) and is_available(job)]
+                saved += [job for job in self.saved.values() if job.id not in seen and (self._incomplete(job) or job.id in completed) and is_available(job)]
         else:
             self._report("review", now=True)
             self._load_saved()
@@ -557,7 +587,8 @@ class TenantWorker:
         late = False
         limit = settings.reanalysis_limit if do_reanalyze else settings.max_gemini_jobs
         todo: list[tuple[Job, str]] = []
-        for job in sorted(saved, key=lambda job: bool(job.analysis)):  # Primero lo que no tiene nota.
+        # Primero lo que no tiene nota y luego lo que mejor encaja: es lo que antes vas a mirar.
+        for job in sorted(saved, key=lambda job: (bool(job.analysis), -((job.analysis or {}).get("match_score") or 0))):
             if is_closed(job) or job.archived or (self.checker and not is_available(job)):
                 continue
             # Cambiar la configuración no repite el análisis; cambiar de CV, solo si pides volver a analizar.
@@ -567,7 +598,7 @@ class TenantWorker:
             if not changed and outside_experience(job_years(job), settings.min_offer_experience, settings.max_offer_experience):
                 continue
             old_cv = do_reanalyze and self.profile_key and job.analysis_hash != self.profile_key
-            if job.analysis and job.content_hash == content_hash and not job.analysis.get("details_pending") and not old_cv:
+            if job.content_hash == content_hash and not self._incomplete(job) and not old_cv:
                 stats["cached"] += 1
                 continue
             if self.analyzer:
@@ -769,6 +800,7 @@ def _build(client: Any, user_id: str, settings: WorkflowConfig) -> TenantWorker:
         checker=check_jobs,
         notifier=notify,
         profile=profile,
+        wanted=("requirements",),
         far_places=gemini.far_places,
         readers={name: scraper.read_offer for scraper in scrapers for name in TEXTS if name == f"{scraper.portals[0].lower()}.com"},
     )

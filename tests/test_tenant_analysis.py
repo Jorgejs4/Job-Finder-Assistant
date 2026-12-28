@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from utils.gemini_client import OfferAnalysis
 from utils.tenant_repository import Job
 from utils.workflow_config import WorkflowConfig
-from worker.tenant_worker import TenantWorker, _hash, analyze_job
+from worker.tenant_worker import TenantWorker, _hash, analyze_job, proven
 
 
 class FakeGemini:
@@ -14,7 +14,7 @@ class FakeGemini:
 
     def analyze_offer(self, *_):
         self.calls += 1
-        return OfferAnalysis(**{"match_score": 80, "tech_stack": ["Python"], "work_mode": "Remoto", "estimated_salary": 30000, "salary_is_estimate": True, "required_experience": 2, "tailored_advice": "Destaca Python", **self.values})
+        return OfferAnalysis(**{"match_score": 80, "tech_stack": ["Python"], "work_mode": "Remoto", "estimated_salary": 30000, "salary_is_estimate": True, "required_experience": 2, "tailored_advice": "Destaca Python", "requirements": [], **self.values})
 
 
 class FakeRepo:
@@ -74,3 +74,44 @@ def test_old_analysis_is_untouched():
     gemini = FakeGemini()
     repo = run(make_job({"match_score": 70, "cover_letter": "Hola"}), gemini)
     assert repo.saved == {} and gemini.calls == 0 and repo.stats["cached"] == 1
+
+
+CV = """Prácticas en Acme (2025 - 2026)
+- Desarrollé una API REST con Python, FastAPI y PostgreSQL para 3 equipos.
+Inglés B2"""
+
+
+def requirement(evidence, met=True, text="Python", essential=True):
+    return {"text": text, "essential": essential, "met": met, "evidence": evidence}
+
+
+def test_a_requirement_is_met_only_with_words_from_the_cv():
+    cases = {
+        "Inglés B2": True, "inglés b2.": True,
+        "Desarrollé una API REST con Python, FastAPI y PostgreSQL": True,
+        "Desarrollé API REST con Python, FastAPI y PostgreSQL para 3 equipos": True,  # Se salta una palabra.
+        "": False, "Inglés C1": False, "Inglés B": False, "3 años con Python": False,
+        "Desarrollé microservicios con Java, Spring y PostgreSQL en 5 equipos": False,
+    }
+    assert {evidence: proven([requirement(evidence)], CV)[0]["met"] for evidence in cases} == cases
+    assert proven([requirement("Inglés C1")], CV)[0]["evidence"] == ""
+    assert not proven([requirement("Inglés B2", met=False)], CV)[0]["met"]
+
+
+def test_requirements_are_not_repeated_or_empty():
+    items = [requirement("Inglés B2", text="Inglés B2"), requirement("", text="inglés  b2."), requirement("", text=" ")]
+    assert [item["text"] for item in proven(items, CV)] == ["Inglés B2"]
+
+
+def test_old_analyses_get_what_they_lack_once():
+    def search(job, gemini):
+        worker = TenantWorker(None, "u1", analyzer=lambda j, s: analyze_job(gemini, "cv", j, s), wanted=("requirements",))
+        worker.repo = FakeRepo([job])
+        worker.run(WorkflowConfig(max_offer_experience=2, reanalyze=True))
+
+    gemini, job = FakeGemini(), make_job({"match_score": 70, "cover_letter": "Hola"})
+    search(job, gemini)
+    assert gemini.calls == 1 and job.analysis["requirements"] == [] and job.analysis["cover_letter"] == "Hola"
+    search(job, gemini)
+    search(make_job({"match_score": 70, "required_experience": 7}), gemini)  # No la vas a ver: no gasta cuota.
+    assert gemini.calls == 1

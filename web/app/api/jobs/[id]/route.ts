@@ -4,7 +4,7 @@ import { mergePreferences } from "../../../../lib/preferences";
 import { must, RouteError, userRoute } from "../../../../lib/session";
 
 type Context = { params: Promise<{ id: string }> };
-const DETAIL = "id,description,canonical_url,date_posted,advice:analysis->tailored_advice,letter:analysis->cover_letter,interview:analysis->interview_prep,company_profile:analysis->company_profile,projects:analysis->project_match,experience:analysis->required_experience";
+const DETAIL = "id,description,canonical_url,date_posted,advice:analysis->tailored_advice,letter:analysis->cover_letter,interview:analysis->interview_prep,company_profile:analysis->company_profile,projects:analysis->project_match,experience:analysis->required_experience,requirements:analysis->requirements";
 
 export const GET = (_: Request, { params }: Context) => userRoute(async (db, userId) => {
   const { id } = await params;
