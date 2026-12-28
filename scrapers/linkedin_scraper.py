@@ -47,6 +47,19 @@ class LinkedInScraper(BaseScraper):
         self._sleep(self.COOLDOWN)
         return True
 
+    @staticmethod
+    def _query(role: str, place: str) -> tuple[str, str, str]:
+        """Lo que se pide para un puesto en un lugar, y el nombre con el que se recuerda la consulta."""
+        remote = place.strip().lower() in {"remoto", "remote"}
+        # JobSpy no sabe filtrar LinkedIn por teletrabajo: se pide en el texto y dentro de España.
+        query = f"{role} remoto" if remote else role
+        location = "España" if remote else config.get_location_for("linkedin", place)
+        return query, location, f"{query} | {location}"
+
+    def order(self, roles: List[str], locations: List[str]) -> List[str]:
+        """Primero los puestos que llevan más tiempo sin completarse: tras un corte, los últimos se quedan sin mirar."""
+        return sorted(roles, key=lambda role: min(self._last.get(self._query(role, place)[2], "") for place in locations or ["España"]))
+
     def _hours(self, key: str) -> int:
         """Antigüedad máxima de las ofertas que se piden en esta consulta."""
         if key not in self._last:
@@ -66,11 +79,8 @@ class LinkedInScraper(BaseScraper):
     def scrape_jobs(self, search_query: str, locations: List[str]) -> List[Dict[str, Any]]:
         jobs: Dict[str, Dict[str, Any]] = {}
         for place in locations or ["España"]:
-            remote = place.strip().lower() in {"remoto", "remote"}
-            # JobSpy no sabe filtrar LinkedIn por teletrabajo: se pide en el texto y dentro de España.
-            query = f"{search_query} remoto" if remote else search_query
-            location = "España" if remote else config.get_location_for("linkedin", place)
-            key, started, links = f"{query} | {location}", datetime.now(timezone.utc).isoformat(), set()
+            query, location, key = self._query(search_query, place)
+            started, links = datetime.now(timezone.utc).isoformat(), set()
             read = 0
             while not self._stopped and read < self.MAX_JOBS:
                 frame = self._page(search_term=query, location=location, results_wanted=self.MAX_JOBS - read, offset=read, hours_old=self._hours(key))

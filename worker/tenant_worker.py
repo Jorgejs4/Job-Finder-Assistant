@@ -798,7 +798,11 @@ def _build(client: Any, user_id: str, settings: WorkflowConfig) -> TenantWorker:
         def scrape_jobs(self, _query, locations):
             return self.scraper.scrape_jobs(self.role, locations)
 
-    role_scrapers = [RoleScraper(scraper, role) for role in roles for scraper in scrapers]
+    # Cada portal lee sus puestos en fila; el que puede cortar a mitad decide por cuáles empieza.
+    role_scrapers = [
+        RoleScraper(scraper, role) for scraper in scrapers
+        for role in (scraper.order(roles, settings.locations) if hasattr(scraper, "order") else roles)
+    ]
     worker = TenantWorker(
         client,
         user_id,

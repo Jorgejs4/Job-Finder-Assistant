@@ -187,6 +187,14 @@ def test_linkedin_waits_and_goes_on_where_it_was(monkeypatch):
     assert len(asked) == 3 and portal.blocked == {"LinkedIn": "ha cortado por demasiadas consultas"}
 
 
+def test_linkedin_starts_with_the_roles_that_have_waited_longest():
+    done = {"a | Sevilla, Andalucía, España": "2026-12-28T08:00", "b | Sevilla, Andalucía, España": "2026-12-27T08:00"}
+    portal = LinkedInScraper(last=done)
+    assert portal._query("a", "Sevilla")[2] in done
+    assert portal.order(["a", "b", "c", "d"], ["Sevilla"]) == ["c", "d", "b", "a"]
+    assert portal.order(["a", "b"], ["Sevilla", "Remoto"]) == ["a", "b"]  # A los dos les falta un lugar: manda el orden del perfil.
+
+
 def test_linkedin_only_asks_for_what_is_new_since_each_query_was_completed():
     url, now = "https://www.linkedin.com/jobs/view/{}".format, datetime.now(timezone.utc)
     portal, asked, _ = linkedin(listing("linkedin", {"job_url": url(1)}), listing("linkedin"), listing("linkedin"), listing("linkedin", error="response status code 429"))
