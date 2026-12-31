@@ -170,7 +170,7 @@ function CvCompare({ base, cv, edit, notes, flagged }: CompareProps & { cv: CvCo
     <Row title="Habilidades" left={base.skills.map((g, i) => <p key={i}><b>{g.category}</b> {g.items.join(", ")}</p>)}>
       {cv.skills.map((g, i) => <div key={i} className="chips"><b>{g.category}</b>{g.items.map((item) => <button type="button" className="pill" key={item} aria-label={`Quitar ${item}`} onClick={() => edit({ ...cv, skills: cv.skills.map((x, j) => (j === i ? { ...x, items: x.items.filter((y) => y !== item) } : x)).filter((x) => x.items.length) })}>{item} ×</button>)}</div>)}
     </Row>
-    {cv.projects.map((p) => <Row key={p.id} title={p.name} left={<p>{base.projects.find((x) => x.id === p.id)?.description}</p>}>
+    {cv.projects.map((p) => <Row key={p.id} title={p.name} left={<><p>{base.projects.find((x) => x.id === p.id)?.description}</p>{p.why && <p className="muted">Repo elegido porque: {p.why}</p>}</>}>
       <TextArea hideLabel label={p.name} value={p.description} invalid={flagged(`projects.${p.id}.description`)} onChange={(description) => edit({ ...cv, projects: cv.projects.map((x) => (x.id === p.id ? { ...x, description } : x)) })} />{notes(`projects.${p.id}.description`)}
       <button type="button" className="link-button" onClick={() => edit({ ...cv, projects: cv.projects.filter((x) => x.id !== p.id) })}>Quitar proyecto</button>
     </Row>)}
