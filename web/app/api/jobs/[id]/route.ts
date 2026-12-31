@@ -1,10 +1,11 @@
 import { applicationEntry } from "../../../../lib/jobs/follow-up";
+import { archivedBy, isDiscard } from "../../../../lib/jobs/discards";
 import { isStatus, type Status } from "../../../../lib/jobs/types";
 import { mergePreferences } from "../../../../lib/preferences";
 import { must, RouteError, userRoute } from "../../../../lib/session";
 
 type Context = { params: Promise<{ id: string }> };
-const DETAIL = "id,description,canonical_url,date_posted,advice:analysis->tailored_advice,letter:analysis->cover_letter,interview:analysis->interview_prep,company_profile:analysis->company_profile,projects:analysis->project_match,experience:analysis->required_experience,requirements:analysis->requirements";
+const DETAIL = "id,status,affinity:analysis->affinity,description,canonical_url,date_posted,advice:analysis->tailored_advice,letter:analysis->cover_letter,interview:analysis->interview_prep,company_profile:analysis->company_profile,projects:analysis->project_match,experience:analysis->required_experience,requirements:analysis->requirements";
 
 export const GET = (_: Request, { params }: Context) => userRoute(async (db, userId) => {
   const { id } = await params;
@@ -24,8 +25,9 @@ export const PATCH = (request: Request, { params }: Context) => userRoute(async 
   }
   if (body?.archived !== undefined) {
     if (typeof body.archived !== "boolean") throw new RouteError("Petición no válida.", 400);
+    if (body.reason !== undefined && !(body.archived && isDiscard(body.reason))) throw new RouteError("Petición no válida.", 400);
     updates.archived = body.archived;
-    updates.archive_reason = body.archived ? "Archivado manualmente" : null;
+    updates.archive_reason = body.archived ? archivedBy(isDiscard(body.reason) ? body.reason : undefined) : null;
   }
   const interview = body?.interview_at;
   if (interview !== undefined && interview !== null && (typeof interview !== "string" || Number.isNaN(Date.parse(interview)))) throw new RouteError("La fecha no es válida.", 400);

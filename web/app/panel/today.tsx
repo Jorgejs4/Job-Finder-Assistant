@@ -1,12 +1,14 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import type { Discard } from "../../lib/jobs/discards";
 import type { Range } from "../../lib/jobs/query";
 import { toRequirements, type Requirement } from "../../lib/jobs/requirements";
 import { DAILY, MIN_TODAY, pickToday, sentToday } from "../../lib/jobs/today";
 import type { Job, Status } from "../../lib/jobs/types";
 import { euros, plural, type Application, type Patch } from "./data";
-import Detail, { cvLink, webLink } from "./detail";
+import Detail, { applyLink, dropLabel, webLink } from "./detail";
+import DiscardButton from "./discard";
 import { Score } from "./offers";
 import Requirements, { requirementsSummary } from "./requirements";
 
@@ -20,14 +22,14 @@ export default function Today({ jobs, range, loading, applications, update, goTo
     setUndo(null);
     if (await update(job, patch)) setUndo({ job: { ...job, ...patch } as Job, text, patch: back });
   }
-  if (open) return <div className="cv-panel detail-page"><Detail key={open.id} job={open} application={applications[open.id]} onClose={() => setOpenId(null)} onUpdate={(patch) => update(open, patch)} onArchive={() => { setOpenId(null); void update(open, { archived: !open.archived }); }} /></div>;
+  if (open) return <div className="cv-panel detail-page"><Detail key={open.id} job={open} application={applications[open.id]} onClose={() => setOpenId(null)} onUpdate={(patch) => update(open, patch)} onArchive={(reason) => { setOpenId(null); void update(open, { archived: !open.archived, reason }); }} /></div>;
   if (loading && !jobs.length) return <div className="placeholder">Cargando ofertas…</div>;
   return <>
     {undo && <p className="notice" role="status">{undo.text} <button className="link-button" onClick={() => { setUndo(null); void update(undo.job, undo.patch); }}>Deshacer</button></p>}
-    {picks.length > 0 && <p className="today-lead">{sent ? `Hoy llevas ${plural(sent, "solicitada", "solicitadas")} de ${DAILY}.` : "Primero, las que marcaste como «Interesado»; después, las que mejor encajan contigo."} Crea el CV, solicítala en su portal y márcala aquí.</p>}
+    {picks.length > 0 && <p className="today-lead">{sent ? `Hoy llevas ${plural(sent, "solicitada", "solicitadas")} de ${DAILY}.` : "Primero, las que marcaste como «Interesado»; después, las que mejor encajan contigo."} «Preparar solicitud» te deja el CV, la carta y el enlace en una pantalla. Enviarla es cosa tuya.</p>}
     {picks.map((job) => <Card key={job.id} job={job} onOpen={() => setOpenId(job.id)}
       onSent={() => void change(job, { status: "Aplicado" }, `«${job.title}» está en Candidaturas.`, { status: job.status as Status })}
-      onDiscard={() => void change(job, { archived: true }, `«${job.title}» está en Archivadas.`, { archived: false })} />)}
+      onDiscard={(reason) => void change(job, { archived: true, reason }, `«${job.title}» está en Archivadas.${reason ? " Las parecidas bajan puestos." : ""}`, { archived: false })} />)}
     {!picks.length && <div className="placeholder">{sent >= DAILY
       ? <><h2>Listo por hoy</h2><p>Has solicitado {sent}. Mañana salen las siguientes.</p></>
       : <><h2>No quedan ofertas que solicitar</h2><p>Aquí salen las abiertas con encaje de {MIN_TODAY} o más. La próxima búsqueda puede traer otras.</p></>}
@@ -35,13 +37,13 @@ export default function Today({ jobs, range, loading, applications, update, goTo
   </>;
 }
 
-type Extra = { link?: string; requirements: Requirement[] | null; documents: boolean };
-function Card({ job, onOpen, onSent, onDiscard }: { job: Job; onOpen: () => void; onSent: () => void; onDiscard: () => void }) {
+type Extra = { link?: string; requirements: Requirement[] | null };
+function Card({ job, onOpen, onSent, onDiscard }: { job: Job; onOpen: () => void; onSent: () => void; onDiscard: (reason?: Discard) => void }) {
   const [extra, setExtra] = useState<Extra | null>(null), [error, setError] = useState(""), [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController(); setError("");
-    api<{ job: { canonical_url?: string; requirements?: unknown }; hasDocuments: boolean }>(`/api/jobs/${job.id}`, { signal: controller.signal })
-      .then((data) => setExtra({ link: webLink(data.job.canonical_url), requirements: toRequirements(data.job.requirements), documents: data.hasDocuments }))
+    api<{ job: { canonical_url?: string; requirements?: unknown } }>(`/api/jobs/${job.id}`, { signal: controller.signal })
+      .then((data) => setExtra({ link: webLink(data.job.canonical_url), requirements: toRequirements(data.job.requirements) }))
       .catch((e) => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
   }, [job.id, attempt]);
@@ -53,11 +55,12 @@ function Card({ job, onOpen, onSent, onDiscard }: { job: Job; onOpen: () => void
     {!extra && !error && <div className="skeleton" role="status" aria-label="Cargando la oferta"><i /><i /></div>}
     {extra && (extra.requirements ? <><p className="today-fit">{requirementsSummary(extra.requirements)}</p>{extra.requirements.length > 0 && <details><summary>Ver requisitos</summary><Requirements items={extra.requirements} /></details>}</>
       : <p className="muted">Sus requisitos se compararán con tu CV en la próxima búsqueda.</p>)}
+    {job.drop && <p className="muted">{dropLabel(job.drop)}</p>}
     <div className="actions">
-      <a className="button primary" href={cvLink(job.id, !!extra?.documents)}>{extra?.documents ? "Abrir CV" : "Crear CV"}</a>
+      <a className="button primary" href={applyLink(job.id)}>Preparar solicitud</a>
       {extra?.link && <a className="button secondary" href={extra.link} target="_blank" rel="noreferrer">Ver oferta original</a>}
       <button className="button secondary" onClick={onSent}>Ya la he solicitado</button>
-      <button className="link-button" onClick={onDiscard}>No me interesa</button>
+      <DiscardButton onDiscard={onDiscard} />
     </div>
   </article>;
 }

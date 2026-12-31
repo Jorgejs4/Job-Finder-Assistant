@@ -3,11 +3,11 @@ import { workflowConfigSchema } from "../workflow-config";
 import { archiveReason, planRefilter, workMode, type RuleInput } from "./archive-rules";
 import { checkOffer, classify, isCheckable } from "./availability";
 import { queueRun } from "./launch";
-import { ANY_RANGE, countBy, daysSince, inView, median, NO_FILTERS, queryJobs, skillDemand, sliderYears, toCheck, toCsv, yearsLabel, type Filters } from "./query";
+import { ANY_RANGE, countBy, daysSince, inView, median, LOW_SCORE, NO_FILTERS, queryJobs, skillDemand, sliderYears, toCheck, toCsv, yearsLabel, type Filters } from "./query";
 import { isActive, isQueued, isRunning, mergeRuns, percent, QUEUE_LIMIT_MS, RUN_LIMIT_MS } from "./runs";
-import { parseSalary, toJob, type Job } from "./types";
+import { isInternship, parseSalary, toJob, type Job } from "./types";
 
-const job = (extra: Partial<Job>): Job => ({ id: "1", title: "Backend", company: "Acme", location: "Sevilla", source: "Indeed", status: "Nuevo", archived: false, archiveReason: "", createdAt: "2026-12-01", score: 50, mode: "Remoto", salary: 30000, salaryMax: 0, salaryEstimated: false, tech: [], experience: null, closed: false, lastSeen: new Date().toISOString(), ...extra });
+const job = (extra: Partial<Job>): Job => ({ id: "1", title: "Backend", company: "Acme", location: "Sevilla", source: "Indeed", status: "Nuevo", archived: false, archiveReason: "", createdAt: "2026-12-01", score: 50, internship: false, mode: "Remoto", salary: 30000, salaryMax: 0, salaryEstimated: false, tech: [], experience: null, closed: false, lastSeen: new Date().toISOString(), ...extra });
 const rule = (extra: Partial<RuleInput>): RuleInput => ({ id: "1", title: "Backend", location: "Sevilla, España", description: "", status: "Nuevo", archived: false, archive_reason: null, score: 50, mode: "Presencial", ...extra });
 
 describe("ofertas", () => {
@@ -31,7 +31,7 @@ describe("ofertas", () => {
   });
   it("separa las vistas: un encaje de 0 está analizado", () => {
     const jobs = [job({ id: "a", score: 0 }), job({ id: "b", score: null }), job({ id: "c", archived: true })];
-    const ids = (view: "active" | "unanalyzed" | "archived") => queryJobs(jobs, view, NO_FILTERS).map((x) => x.id);
+    const ids = (view: "active" | "unanalyzed" | "archived") => queryJobs(jobs, view, { ...NO_FILTERS, low: true }).map((x) => x.id);
     expect([ids("active"), ids("unanalyzed"), ids("archived")]).toEqual([["a"], ["b"], ["c"]]);
   });
   it("busca sin acentos por varias palabras y combina filtros", () => {
@@ -41,8 +41,20 @@ describe("ofertas", () => {
   });
   it("ordena por encaje, salario y fecha", () => {
     const jobs = [job({ id: "a", score: 10, salary: 9e4 }), job({ id: "b", score: 90, createdAt: "2026-11-01" }), job({ id: "c", score: 20, createdAt: "2026-12-20", salary: 0 })];
-    const ids = (sort: "score" | "salary" | "recent") => queryJobs(jobs, "active", { ...NO_FILTERS, sort }).map((x) => x.id).join("");
+    const ids = (sort: "score" | "salary" | "recent") => queryJobs(jobs, "active", { ...NO_FILTERS, low: true, sort }).map((x) => x.id).join("");
     expect([ids("score"), ids("salary"), ids("recent")]).toEqual(["bca", "abc", "cab"]);
+  });
+  it("esconde las de encaje bajo hasta que las pides, salvo las que ya sigues", () => {
+    const jobs = [job({ id: "a", score: LOW_SCORE }), job({ id: "b", score: LOW_SCORE - 1 }), job({ id: "c", score: 5, status: "Interesado" }), job({ id: "d", score: 5, archived: true })];
+    const ids = (low: boolean, view: "active" | "archived" = "active") => queryJobs(jobs, view, { ...NO_FILTERS, low }).map((x) => x.id);
+    expect([ids(false), ids(true), ids(false, "archived")]).toEqual([["a", "c"], ["a", "b", "c"], ["d"]]);
+  });
+  it("reconoce las prácticas por el título y las oculta solo si lo pides", () => {
+    expect(["Prácticas en Desarrollo Web", "BECA IT", "Becario/a Odoo", "Software Engineer Intern", "Data Analyst Trainee", "Practicante de Sistemas", "Engineering Internship Program"].map(isInternship)).toEqual(Array(7).fill(true));
+    expect(["Consultor de buenas prácticas", "Internal Tools Engineer", "International Sales", "Auditor interno", "Práctica clínica", "Becquerel Analyst", null].map(isInternship)).toEqual(Array(7).fill(false));
+    const jobs = [job({ id: "a" }), job({ id: "b", internship: true }), job({ id: "c", internship: true, status: "Interesado" })];
+    const ids = (range = ANY_RANGE, years: [number, number] | null = null) => queryJobs(jobs, "active", { ...NO_FILTERS, years }, range).map((x) => x.id);
+    expect([ids(), ids({ ...ANY_RANGE, internships: false }), ids({ ...ANY_RANGE, internships: false }, [0, 10])]).toEqual([["a", "b", "c"], ["a", "c"], ["a", "c"]]);
   });
   it("calcula las estadísticas", () => {
     expect([median([]), median([3, 1, 2]), median([1, 2])]).toEqual([0, 2, 2]);

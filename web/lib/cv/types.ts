@@ -53,7 +53,10 @@ export const interviewSchema = z.object({
   preparation_tips: z.array(required.max(600)).max(8),
 });
 
+export const answersSchema = z.object({ answers: z.array(answered).min(1).max(15) });
+
 export type InterviewPrep = z.infer<typeof interviewSchema>;
+export type FormAnswers = z.infer<typeof answersSchema>;
 export type Experience = z.infer<typeof experienceSchema>;
 export type BaseCv = z.infer<typeof baseCvSchema>;
 /** Texto original del CV base → traducción. Se guarda con cada versión en inglés; el navegador no puede cambiarlo. */

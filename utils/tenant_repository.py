@@ -34,6 +34,9 @@ class UserProfile(_Record):
     preferences: dict[str, Any] = Field(default_factory=dict)
 
 
+WEB_KEYS = ("interview_prep", "form_answers")  # Partes del análisis que escribe la web, no la búsqueda.
+
+
 class Job(_Record):
     canonical_url: str = ""
     source: str = ""
@@ -311,6 +314,10 @@ class TenantRepository:
     def save_analysis_cache(
         self, job_id: str, content_hash: str, analysis_hash: str, analysis: dict[str, Any]
     ) -> Job:
+        # Lo que creaste en la web mientras se analizaba no está en la copia que cargó la búsqueda.
+        current = self.get_job(str(job_id))
+        made = {key: value for key, value in ((current and current.analysis) or {}).items() if key in WEB_KEYS and value}
+        analysis = {**analysis, **made}
         return self.update_job(
             job_id,
             {"content_hash": content_hash, "analysis_hash": analysis_hash, "analysis": analysis},

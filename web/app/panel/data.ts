@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, json } from "../../lib/api";
 import { workflowConfigSchema } from "../../lib/workflow-config";
+import { archivedBy, withDiscards, type Discard } from "../../lib/jobs/discards";
 import type { State } from "../../lib/jobs/availability";
 import { PARTS } from "../../lib/jobs/paging";
 import { isActive, mergeRuns, type Progress } from "../../lib/jobs/runs";
@@ -9,10 +10,10 @@ import { isStale, toCheck, type Range } from "../../lib/jobs/query";
 import type { Job, Status } from "../../lib/jobs/types";
 
 export type Application = { since?: string | null; interview_at?: string | null; followed_at?: string | null };
-export type Patch = { status?: Status; archived?: boolean; interview_at?: string | null; followed?: true };
+export type Patch = { status?: Status; archived?: boolean; /** Por qué la descartas. */ reason?: Discard; interview_at?: string | null; followed?: true };
 export type Run = { id: string; status: string; started_at: string; finished_at: string | null; stats: { found?: number; cached?: number; analyzed?: number; new?: number; progress?: Progress } | null; errors: unknown[] | null };
 export type Schedule = { next_run_at: string; enabled: boolean } | null;
-export type Panel = { workflow: Record<string, unknown>; applications: Record<string, Application>; schedule: Schedule; runs: Run[]; skills: string[] | null };
+export type Panel = { workflow: Record<string, unknown>; applications: Record<string, Application>; internships: boolean; schedule: Schedule; runs: Run[]; skills: string[] | null };
 
 const MAX_CHECKS = 60;
 const POLL_ACTIVE_MS = 5_000, POLL_IDLE_MS = 60_000;
@@ -21,8 +22,10 @@ const loadJobs = async () => (await Promise.all(Array.from({ length: PARTS }, (_
 
 /** Descarga las ofertas una vez; a partir de ahí filtrar y ordenar es instantáneo. */
 export function usePanel() {
-  const [jobs, setJobs] = useState<Job[]>([]), [panel, setPanel] = useState<Panel | null>(null);
+  const [stored, setJobs] = useState<Job[]>([]), [panel, setPanel] = useState<Panel | null>(null);
   const [loading, setLoading] = useState(true), [error, setError] = useState("");
+
+  const jobs = useMemo(() => withDiscards(stored), [stored]);
 
   const reload = useCallback(async () => {
     setLoading(true); setError("");
@@ -75,27 +78,32 @@ export function usePanel() {
 
   /** Aplica el cambio al momento y lo deshace si el servidor lo rechaza. */
   const update = useCallback(async (job: Job, patch: Patch) => {
-    const { interview_at, followed, ...fields } = patch;
-    const next = { ...job, ...fields, ...(patch.archived !== undefined && { archiveReason: patch.archived ? "Archivado manualmente" : "" }) };
-    const swap = (value: Job) => setJobs((all) => all.map((item) => (item.id === job.id ? value : item)));
+    const { interview_at, followed, reason, ...fields } = patch;
+    const swap = (change: Partial<Job>) => setJobs((all) => all.map((item) => (item.id === job.id ? { ...item, ...change } : item)));
     const note = (entry: Application) => setPanel((p) => p && { ...p, applications: { ...p.applications, [job.id]: { ...p.applications[job.id], ...entry } } });
     let before: string | null = null;
     if (followed) setPanel((p) => { before = p?.applications[job.id]?.followed_at ?? null; return p && { ...p, applications: { ...p.applications, [job.id]: { ...p.applications[job.id], followed_at: new Date().toISOString() } } }; });
-    setError(""); swap(next);
+    setError(""); swap({ ...fields, ...(patch.archived !== undefined && { archiveReason: patch.archived ? archivedBy(reason) : "" }) });
     try {
       const { application } = await api<{ application?: Application }>(`/api/jobs/${job.id}`, json("PATCH", patch));
       if (application) note(application);
       return true;
-    } catch (e) { swap(job); if (followed) note({ followed_at: before }); setError((e as Error).message); return false; }
+    } catch (e) { swap({ status: job.status, archived: job.archived, archiveReason: job.archiveReason }); if (followed) note({ followed_at: before }); setError((e as Error).message); return false; }
   }, []);
 
-  const workflow = panel?.workflow;
+  const setInternships = useCallback(async (internships: boolean) => {
+    const show = (value: boolean) => setPanel((p) => p && { ...p, internships: value });
+    setError(""); show(internships);
+    try { await api("/api/panel", json("PATCH", { internships })); } catch (e) { show(!internships); setError((e as Error).message); }
+  }, []);
+
+  const workflow = panel?.workflow, internships = panel?.internships;
   const range = useMemo<Range>(() => {
     const years = (key: "min_offer_experience" | "max_offer_experience") => workflowConfigSchema.shape[key].safeParse(workflow?.[key] ?? null).data ?? null;
     // Sin guardar vale el mínimo por defecto del esquema; null es que no quieres mínimo.
     const minSalary = workflowConfigSchema.shape.min_salary.safeParse(workflow?.min_salary).data ?? null;
-    return { min: years("min_offer_experience"), max: years("max_offer_experience"), minSalary };
-  }, [workflow]);
+    return { min: years("min_offer_experience"), max: years("max_offer_experience"), minSalary, internships };
+  }, [workflow, internships]);
 
   // La oferta que abres se comprueba siempre. Al entrar se comprueba en su portal lo primero de la lista; al quitar una cerrada, sube otra y se comprueba también.
   const tried = useRef(new Set<string>()), [checking, setChecking] = useState(false), [opened, setOpened] = useState<string | null>(null);
@@ -112,7 +120,7 @@ export function usePanel() {
       .finally(() => setChecking(false));
   }, [jobs, range, panel, loading, checking, opened]);
 
-  return { jobs, panel, setPanel, active, addRun, finished, loading, checking, setOpened, range, error, setError, reload, update };
+  return { jobs, setInternships, panel, setPanel, active, addRun, finished, loading, checking, setOpened, range, error, setError, reload, update };
 }
 
 export const euros = (value: number) => `${value.toLocaleString("es-ES")} €`;

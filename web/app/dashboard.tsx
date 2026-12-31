@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { api, json } from "../lib/api";
 import Board from "./panel/board";
 import { plural, usePanel, type Run } from "./panel/data";
+import Learn from "./panel/learn";
 import Offers from "./panel/offers";
 import RunProgress from "./panel/progress";
 import Runs from "./panel/runs";
@@ -17,9 +18,10 @@ type Refilter = { archived: number; restored: number; reasons: { name: string; c
 export default function Dashboard({ email, initialTab }: { email: string; initialTab?: string }) {
   const [tab, setTab] = useState<Tab>(isTab(initialTab) ? initialTab : "active");
   const [message, setMessage] = useState(""), [busy, setBusy] = useState(false), [plan, setPlan] = useState<Refilter | null>(null);
-  const { jobs, panel, setPanel, active, addRun, finished, loading, checking, setOpened, range, error, setError, reload, update } = usePanel();
+  const [search, setSearch] = useState("");
+  const { jobs, setInternships, panel, setPanel, active, addRun, finished, loading, checking, setOpened, range, error, setError, reload, update } = usePanel();
 
-  function open(next: Tab) { setTab(next); setMessage(""); setError(""); setPlan(null); window.history.replaceState(null, "", next === "active" ? "/" : `/?tab=${next}`); }
+  function open(next: Tab, words = "") { setTab(next); setSearch(words); setMessage(""); setError(""); setPlan(null); window.history.replaceState(null, "", next === "active" ? "/" : `/?tab=${next}`); }
   async function run<T>(task: () => Promise<T>, done: (result: T) => void) {
     setBusy(true); setMessage(""); setError("");
     try { done(await task()); } catch (e) { setError((e as Error).message); }
@@ -50,10 +52,11 @@ export default function Dashboard({ email, initialTab }: { email: string; initia
       {plan.reasons.length > 0 && <ul>{plan.reasons.map(({ name, count }) => <li key={name}>{name}: {count.toLocaleString("es-ES")}</li>)}</ul>}
       <p>No se toca lo que archivaste a mano ni tus candidaturas. Puedes desarchivar cualquiera después.</p>
       <div className="actions"><button className="button primary" disabled={busy} onClick={() => refilter(true)}>{busy ? "Aplicando…" : "Aplicar filtro"}</button><button className="button secondary" disabled={busy} onClick={() => setPlan(null)}>Cancelar</button></div></div>}
-    {(tab === "active" || tab === "unanalyzed" || tab === "archived") && <Offers key={tab} view={tab} range={range} checking={checking} onOpen={setOpened} {...shared} />}
+    {(tab === "active" || tab === "unanalyzed" || tab === "archived") && <Offers key={tab} view={tab} range={range} checking={checking} onOpen={setOpened} onInternships={(show) => void setInternships(show)} search={search} {...shared} />}
     {tab === "today" && (pending || <Today range={range} {...shared} goToOffers={() => open("active")} />)}
     {tab === "applications" && <Board {...shared} goToOffers={() => open("active")} />}
     {tab === "stats" && <Stats jobs={jobs} skills={panel?.skills ?? null} loading={loading} />}
+    {tab === "learn" && <Learn onOffers={(words) => open("active", words)} />}
     {tab === "runs" && (pending || <Runs runs={panel!.runs} schedule={panel!.schedule} busy={busy} onSearch={() => launch("search")} />)}
     {tab === "settings" && (pending || <Settings workflow={panel!.workflow} schedule={panel!.schedule} busy={busy} onSaved={(workflow, schedule) => setPanel((p) => p && { ...p, workflow, schedule })} onRefilter={() => refilter(false)} onReanalyze={() => launch("reanalyze")} />)}
   </Shell>;

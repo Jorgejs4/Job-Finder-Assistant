@@ -11,7 +11,9 @@ export type Job = {
   id: string; title: string; company: string; location: string; source: string; status: Status; archived: boolean; archiveReason: string;
   createdAt: string; score: number | null; mode: string; salary: number; /** Tope si la oferta da un rango; si no, 0. */ salaryMax: number; salaryEstimated: boolean; tech: string[];
   /** Años que pide la oferta; null si no lo dice. */
-  experience: number | null; closed: boolean; lastSeen: string;
+  experience: number | null; closed: boolean; lastSeen: string; internship: boolean;
+  /** Puntos que pierde por parecerse a una que descartaste; `score` ya los lleva restados. */
+  drop?: { points: number; like: string; reason: string };
 };
 
 export const SLIM_COLUMNS = [
@@ -19,6 +21,9 @@ export const SLIM_COLUMNS = [
   "score:analysis->match_score", "mode:analysis->>work_mode", "salary:analysis->>salary", "estimated:analysis->>estimated_salary",
   "is_estimate:analysis->salary_is_estimate", "tech:analysis->tech_stack", "years:analysis->required_experience", "stated_years:raw_data->required_years",
 ].join(",");
+
+/** Lo dice el título. La descripción no sirve: muchas ofertas normales hablan de buenas prácticas o de convenios. */
+export const isInternship = (title: unknown) => /\b(?<!buenas )practicas\b|\bbeca\b|\bbecari[oa]s?\b|\bpracticantes?\b|\binterns?\b|\binternships?\b|\btrainees?\b/.test(normalize(String(title || "")));
 
 /** «38000», «38.000 €», «38.000 - 45.000 €» o «38k» → 38000. Lo que no parece un sueldo anual se ignora. */
 export function parseSalary(value: unknown): number {
@@ -65,6 +70,7 @@ export function toJob(row: any): Job {
     salaryEstimated: stated ? false : direct ? row.is_estimate === true : true,
     tech: Array.isArray(row.tech) ? row.tech.map(String) : [],
     experience: [row.years, row.stated_years].find((value) => typeof value === "number" && value >= 0) ?? null,
+    internship: isInternship(row.title),
     closed: isClosed(row.sync_status), // Donde no se puede abrir la oferta, dejar de salir en el buscador es la única señal de que se cerró.
     lastSeen: row.sync_status === "missing" && !CHECKED_SOURCES.includes(cleanSource(row.source)) ? "" : row.last_seen_at || "",
   };

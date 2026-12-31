@@ -5,11 +5,11 @@ import type { StudioData, StudioVersion } from "../../../../lib/cv/service";
 import type { BaseCv, Claim, CvContent, Language, LetterContent } from "../../../../lib/cv/types";
 import { TextArea } from "../../../fields";
 import Shell from "../../../shell";
-import { afterSaving, canDownload, current, initialState, liveClaims, removeClaim, studioReducer, versionsOf } from "./studio-state";
+import { downloadPdf } from "../download";
+import { afterSaving, canDownload, current, initialState, liveClaims, offerLanguage, removeClaim, studioReducer, versionsOf } from "./studio-state";
 
 const KINDS = { cv: "CV", cover_letter: "Carta" } as const;
 const ORIGINS = { gemini: "Generada", adjust: "Ajustada", edit: "Editada", restore: "Recuperada" } as const;
-const looksEnglish = (text: string) => (text.match(/\b(the|and|with|you|for)\b/gi)?.length ?? 0) > (text.match(/\b(el|la|los|con|para|que|una?)\b/gi)?.length ?? 0);
 
 export default function Studio({ email, jobId }: { email: string; jobId: string }) {
   const [state, dispatch] = useReducer(studioReducer, initialState);
@@ -43,10 +43,12 @@ export default function Studio({ email, jobId }: { email: string; jobId: string 
   const load = () => run("load", async () => {
     const loaded = await api<StudioData>(url);
     dispatch({ type: "loaded", data: loaded });
-    const chosen = loaded.versions[0]?.language ?? (looksEnglish(loaded.offerText) ? "en" : "es");
+    const chosen = loaded.versions[0]?.language ?? offerLanguage(loaded.offerText);
     setLanguage(chosen);
     // «Crear CV» llega con `?crear`: se quita de la dirección para que recargar no cree otro.
-    if (!new URLSearchParams(window.location.search).has("crear")) return;
+    const query = new URLSearchParams(window.location.search);
+    if (query.has("carta")) dispatch({ type: "tab", kind: "cover_letter" });
+    if (!query.has("crear")) return;
     window.history.replaceState(null, "", window.location.pathname);
     if (!loaded.base || loaded.versions.some((version) => version.kind === "cv")) return;
     dispatch({ type: "started", task: "generate" });
@@ -84,13 +86,7 @@ export default function Studio({ email, jobId }: { email: string; jobId: string 
       id = await send({ action: "translate", parentId: id });
       dispatch({ type: "started", task: "pdf" });
     }
-    const response = await fetch(`/api/documents/${id}/pdf`);
-    if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || "No se pudo crear el PDF.");
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(await response.blob());
-    link.download = response.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] ?? "documento.pdf";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    await downloadPdf(id);
     dispatch({ type: "finished" });
   });
 

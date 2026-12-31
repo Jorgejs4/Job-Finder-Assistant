@@ -4,7 +4,7 @@ import SignOut from "./sign-out";
 import ThemeToggle from "./theme";
 
 export const tabLabels = {
-  active: "Mis ofertas", today: "Solicitar hoy", applications: "Candidaturas", unanalyzed: "Sin analizar", archived: "Archivadas", stats: "Estadísticas", runs: "Búsquedas", settings: "Configuración",
+  active: "Mis ofertas", today: "Solicitar hoy", applications: "Candidaturas", unanalyzed: "Sin analizar", archived: "Archivadas", stats: "Estadísticas", learn: "Qué aprender", runs: "Búsquedas", settings: "Configuración",
 } as const;
 export type Tab = keyof typeof tabLabels;
 export const isTab = (value: unknown): value is Tab => typeof value === "string" && Object.hasOwn(tabLabels, value);

@@ -138,6 +138,16 @@ LEVELS = {
     "estudios": ({"estudios", "titulo"}, "esos estudios"),
 }
 ANALYSIS_RULES = 3  # Se sube cuando cambia lo que se pide a la IA: las ofertas que ves se vuelven a analizar una vez.
+ESSENTIAL_WEIGHT = 0.4  # Parte de la nota que sale de los requisitos imprescindibles; el resto es la afinidad con el puesto.
+LOW_SCORE = 40  # Igual que LOW_SCORE en web/lib/jobs/query.ts: con menos nota, «Mis ofertas» la oculta.
+
+
+def with_score(analysis: dict[str, Any]) -> dict[str, Any]:
+    """La nota de Gemini es la afinidad; la que se enseña cuenta además los imprescindibles que cumples."""
+    affinity = analysis.get("affinity", analysis["match_score"])
+    essential = [bool(item.get("met")) for item in analysis.get("requirements") or [] if item.get("essential")]
+    score = round((1 - ESSENTIAL_WEIGHT) * affinity + ESSENTIAL_WEIGHT * 100 * sum(essential) / len(essential)) if essential else affinity
+    return {**analysis, "affinity": affinity, "match_score": score}
 
 
 def proven(requirements: list[dict[str, Any]], cv_text: str) -> list[dict[str, Any]]:
@@ -178,7 +188,7 @@ def analyze_job(gemini: Any, cv_text: str, job: Job, settings: WorkflowConfig) -
     if analysis["required_experience"] < 0:
         analysis["required_experience"] = None
     analysis["requirements"] = proven(analysis.get("requirements") or [], cv_text)
-    return {**with_facts(job, analysis), "rules": ANALYSIS_RULES, "details_pending": False}  # Hay análisis antiguos a los que les faltaban los detalles.
+    return {**with_score(with_facts(job, analysis)), "rules": ANALYSIS_RULES, "details_pending": False}  # Hay análisis antiguos a los que les faltaban los detalles.
 
 
 class TenantWorker:
@@ -618,6 +628,7 @@ class TenantWorker:
             old_cv = do_reanalyze and self.profile_key and job.analysis_hash != self.profile_key
             if job.content_hash == content_hash and not self._incomplete(job) and not old_cv:
                 stats["cached"] += 1
+                self._rescore(job, errors)
                 continue
             if self.analyzer:
                 todo.append((job, content_hash))
@@ -658,11 +669,24 @@ class TenantWorker:
             reason = "Se acabó el tiempo" if late else "Gemini ha dejado de responder"
             errors.append(f"{reason}: {waiting} ofertas esperan a la próxima búsqueda")
 
+    def _rescore(self, job: Job, errors: list[str]) -> None:
+        """Pasa a la nota de ahora lo ya analizado con estas reglas, sin volver a preguntar a Gemini."""
+        analysis = job.analysis or {}
+        if not self.rules or analysis.get("rules", 0) < self.rules or "affinity" in analysis or analysis.get("match_score") is None:
+            return
+        try:
+            fresh = with_score(analysis)
+            self.repo.save_analysis_cache(job.id, job.content_hash, job.analysis_hash or "", fresh)
+            job.analysis = fresh
+        except Exception as exc:
+            errors.append(f"{job.canonical_url}: {exc}")
+
     @staticmethod
     def _shown(job: Job, settings: WorkflowConfig) -> bool:
         """Si saldrá en «Mis ofertas» con la configuración guardada."""
         return (
             bool(job.analysis) and not job.archived and is_available(job) and not pays_less(job, settings.min_salary)
+            and (job.status != "Nuevo" or (job.analysis.get("match_score") or 0) >= LOW_SCORE)
             and not outside_experience(job_years(job), settings.min_offer_experience, settings.max_offer_experience)
         )
 

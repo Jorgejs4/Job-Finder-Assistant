@@ -79,6 +79,13 @@ export function offerTextFor(job: StudioJob, docs: DocRow[], pasted?: string) {
   return [...docs].sort((a, b) => b.created_at.localeCompare(a.created_at)).find((d) => d.offer_text)?.offer_text ?? job.description.trim();
 }
 
+/** Texto de la oferta para las ayudas que no dejan pegarlo: si es muy corto, explica cómo añadirlo. */
+export function requireOfferText(job: StudioJob, docs: DocRow[]) {
+  const offer = offerTextFor(job, docs);
+  if (offer.length < MIN_OFFER_TEXT) throw new StudioError("La oferta tiene muy poco texto. Abre «Crear CV» en esta oferta, pega allí su descripción completa, crea el documento y vuelve aquí.", 422, "offer_text_required");
+  return offer;
+}
+
 /** Lo que Gemini sabe de ti y de la oferta. */
 export const offerData = (base: BaseRow, job: StudioJob, offer: string) => ({
   base: base.content, offer, title: job.title, company: job.company,

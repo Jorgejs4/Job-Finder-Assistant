@@ -107,3 +107,10 @@ def test_cv_storage_uses_private_owner_path_and_signed_url():
     assert storage.signed_url("user-a", path).startswith("https://storage.test/")
     with pytest.raises(CVStorageError):
         storage.signed_url("user-b", path)
+
+
+def test_saving_an_analysis_keeps_what_the_web_wrote_meanwhile():
+    client = FakeClient()
+    client.db["jobs"] = [{"id": "1", "user_id": "a", "analysis": {"match_score": 10, "form_answers": {"answers": ["nueva"]}, "interview_prep": None}}]
+    TenantRepository(client, "a").save_analysis_cache("1", "c", "h", {"match_score": 60, "form_answers": {"answers": ["vieja"]}, "interview_prep": {"key_topics": []}})
+    assert client.db["jobs"][0]["analysis"] == {"match_score": 60, "form_answers": {"answers": ["nueva"]}, "interview_prep": {"key_topics": []}}

@@ -1,9 +1,10 @@
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from utils.gemini_client import OfferAnalysis, Requirement
 from utils.tenant_repository import Job
 from utils.workflow_config import WorkflowConfig
-from worker.tenant_worker import TenantWorker, _hash, ANALYSIS_RULES, analyze_job, proven
+from worker.tenant_worker import TenantWorker, _hash, ANALYSIS_RULES, LOW_SCORE, analyze_job, proven, with_score
 
 
 class FakeGemini:
@@ -135,3 +136,56 @@ def test_old_analyses_get_what_they_lack_once():
     search(job, gemini)
     search(make_job({"match_score": 70, "required_experience": 7}), gemini)  # No la vas a ver: no gasta cuota.
     assert gemini.calls == 1
+
+
+def scored(*essentials, optional=(), affinity=80):
+    items = [{"essential": True, "met": met} for met in essentials] + [{"essential": False, "met": met} for met in optional]
+    return with_score({"match_score": affinity, "requirements": items})
+
+
+def test_the_score_counts_the_essential_requirements():
+    out = scored(True, False, False, False)
+    assert (out["affinity"], out["match_score"]) == (80, 58)  # 0,6·80 + 0,4·25
+    assert scored(True, True)["match_score"] == 88 and scored(False)["match_score"] == 48
+
+
+def test_without_essentials_the_score_is_the_affinity():
+    for out in (scored(), scored(optional=(False, False)), with_score({"match_score": 80})):
+        assert (out["affinity"], out["match_score"]) == (80, 80)
+
+
+def test_optional_requirements_do_not_count():
+    assert scored(True, False, optional=(True, True, True))["match_score"] == scored(True, False)["match_score"] == 68
+
+
+def test_scoring_twice_gives_the_same():
+    once = scored(False, True, False)
+    assert with_score(once) == once
+
+
+def test_the_analysis_keeps_both_scores():
+    gemini = FakeGemini(requirements=[requirement("Inglés B2"), requirement("", text="Docker")])
+    out = analyze_job(gemini, CV, make_job({}), SETTINGS)
+    assert (out["affinity"], out["match_score"]) == (80, 68)
+
+
+def test_a_saved_analysis_is_rescored_without_gemini():
+    saved = {"match_score": 90, "rules": ANALYSIS_RULES, "cover_letter": "Hola", "requirements": [{"essential": True, "met": False}]}
+    gemini, job = FakeGemini(), make_job(saved)
+    for _ in range(2):  # La segunda vez ya no cambia nada.
+        worker = TenantWorker(None, "u1", analyzer=lambda j, s: analyze_job(gemini, "cv", j, s), rules=ANALYSIS_RULES)
+        worker.repo = FakeRepo([job])
+        worker.run(SETTINGS)
+        assert gemini.calls == 0 and worker.repo.stats["cached"] == 1
+        assert (job.analysis["affinity"], job.analysis["match_score"], job.analysis["cover_letter"]) == (90, 54, "Hola")
+    assert worker.repo.saved == {}
+
+
+def test_a_low_score_is_hidden_unless_you_already_moved_it():
+    def shown(score, status="Nuevo"):
+        job = make_job({"match_score": score})
+        job.last_seen_at = datetime.now(timezone.utc).isoformat()
+        job.status = status
+        return TenantWorker._shown(job, SETTINGS)
+
+    assert shown(LOW_SCORE) and not shown(LOW_SCORE - 1) and shown(LOW_SCORE - 1, "Aplicado")

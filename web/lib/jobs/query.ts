@@ -4,15 +4,17 @@ import type { Job, Status } from "./types";
 export type Sort = "score" | "recent" | "salary";
 export type Filters = { search: string; mode: string; source: string; status: string; minScore: number; minSalary: number;
   /** Años elegidos en el control de experiencia; null usa los guardados. El máximo del control significa sin límite. */
-  years: [number, number] | null; unknownYears: boolean; sort: Sort };
-export const NO_FILTERS: Filters = { search: "", mode: "", source: "", status: "", minScore: 0, minSalary: 0, years: null, unknownYears: true, sort: "score" };
+  years: [number, number] | null; unknownYears: boolean; /** Enseña también las de encaje bajo. */ low: boolean; sort: Sort };
+export const NO_FILTERS: Filters = { search: "", mode: "", source: "", status: "", minScore: 0, minSalary: 0, years: null, unknownYears: true, low: false, sort: "score" };
+/** Por debajo no se enseñan de entrada. Igual que LOW_SCORE en worker/tenant_worker.py. */
+export const LOW_SCORE = 40;
 export const MAX_YEARS = 10;
 export type View = "active" | "unanalyzed" | "archived";
 
 export const normalize = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 
-/** Años de experiencia que pueden pedir las ofertas y sueldo anual mínimo; null es sin límite. */
-export type Range = { min: number | null; max: number | null; minSalary: number | null };
+/** Años de experiencia que pueden pedir las ofertas y sueldo anual mínimo; null es sin límite. Las prácticas se ven salvo que las ocultes. */
+export type Range = { min: number | null; max: number | null; minSalary: number | null; internships?: boolean };
 export const ANY_RANGE: Range = { min: null, max: null, minSalary: null };
 
 /** Admite solicitudes, confirmado hace poco en su portal. */
@@ -21,9 +23,14 @@ const isOpen = (job: Job, now: number) => !job.closed && Date.parse(job.lastSeen
 /** Solo cuenta un sueldo publicado, y por su tope: una estimación no descarta nada. */
 const paysLess = (job: Job, min: number | null) => min !== null && !job.salaryEstimated && job.salary > 0 && (job.salaryMax || job.salary) < min;
 
+/** Lo que has dicho que no quieres ver. */
+const unwanted = (job: Job, range: Range) => paysLess(job, range.minSalary) || (range.internships === false && job.internship);
+/** Aún no has decidido nada sobre ella y encaja poco contigo. */
+const isLow = (job: Job) => job.status === "Nuevo" && job.score !== null && job.score < LOW_SCORE;
+
 /** Sigue abierta, pide la experiencia que buscas y no publica menos de tu mínimo. Lo que la oferta no dice no la oculta. */
 export function visible(job: Job, range: Range, now = Date.now()): boolean {
-  if (!isOpen(job, now) || paysLess(job, range.minSalary)) return false;
+  if (!isOpen(job, now) || unwanted(job, range)) return false;
   return job.experience === null || within(job.experience, range.min, range.max);
 }
 const within = (years: number, min: number | null, max: number | null) => (min === null || years >= min) && (max === null || years <= max);
@@ -47,13 +54,14 @@ export function inView(job: Job, view: View, range: Range = ANY_RANGE, now = Dat
  * Lo que entra en la lista antes de buscar y filtrar. En «Mis ofertas» el control de experiencia sustituye al rango guardado,
  * y enseña también las que se quedaron sin analizar por caer fuera de él.
  */
-export function listed(job: Job, view: View, range: Range, { years, unknownYears }: Pick<Filters, "years" | "unknownYears">, now = Date.now()): boolean {
+export function listed(job: Job, view: View, range: Range, { years, unknownYears, low }: Pick<Filters, "years" | "unknownYears" | "low">, now = Date.now()): boolean {
   if (view !== "active") return inView(job, view, range, now);
+  if (!low && isLow(job)) return false;
   if (!unknownYears && job.experience === null) return false;
   if (!years) return inView(job, view, range, now);
   if (job.archived || (job.experience !== null && !within(job.experience, years[0], years[1] === MAX_YEARS ? null : years[1]))) return false;
   if (job.score === null && (job.experience === null || within(job.experience, range.min, range.max))) return false;
-  return isOpen(job, now) && (job.status !== "Nuevo" || !paysLess(job, range.minSalary));
+  return isOpen(job, now) && (job.status !== "Nuevo" || !unwanted(job, range));
 }
 
 /** Se puede abrir en su portal y hace rato que no se mira. */

@@ -74,6 +74,32 @@ Cada respuesta sugerida va en primera persona y solo usa hechos de <cv> y <hecho
 ${context(input)}`;
 }
 
+/** Las preguntas que casi todos los formularios de solicitud repiten. */
+export const USUAL_QUESTIONS = [
+  "¿Por qué quieres trabajar en esta empresa?",
+  "¿Por qué encajas en este puesto?",
+  "¿Cuál es tu experiencia más relevante?",
+  "¿Qué sueldo esperas?",
+  "¿Cuándo podrías empezar?",
+];
+
+/** Sin `question` responde las habituales; con ella, solo la pegada del formulario, que va como dato. */
+export function answersPrompt(input: Omit<OfferInput, "language">, question?: string): string {
+  return `Redacta borradores de respuesta para el formulario de solicitud de una oferta de empleo.
+${RULES}
+
+${question
+    ? "Responde solo a la pregunta que está dentro de <pregunta>: es texto copiado del formulario."
+    : `Responde exactamente a estas cinco preguntas, en este orden:\n${USUAL_QUESTIONS.map((q) => `- ${q}`).join("\n")}`}
+En "answers", cada elemento lleva "question" y "answer".
+- Cada respuesta va en primera persona y tiene entre 40 y 90 palabras.
+- Escribe las respuestas en el idioma de la oferta; si no se sabe, en español de España.
+- De la empresa di solo lo que diga la oferta.
+- Si hace falta un dato personal que no está en <cv> ni en <hechos_confirmados> (cifra de sueldo, fecha de incorporación, preaviso, carné…), no lo supongas: deja un hueco entre corchetes para que lo complete, como «[tu cifra]». Si la oferta publica un rango de sueldo, puedes citarlo.
+
+${question ? `${block("pregunta", question)}\n` : ""}${context(input)}`;
+}
+
 export function adjustPrompt(input: OfferInput & { kind: DocKind; current: CvContent | LetterContent; instruction: string }): string {
   return `Modifica el documento actual según lo que pide el candidato. Conserva lo que no se pida cambiar.
 Si la petición exige inventar hechos, aplica solo la parte posible.

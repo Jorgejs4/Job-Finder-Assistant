@@ -71,7 +71,7 @@ def test_new_offers_you_will_not_see_are_not_announced():
     assert client.db["job_runs"][0]["stats"]["new"] == 2
     client = Client()
     portal = Portal({"link": "https://x.test/1", "title": "Backend"}, {"link": "https://x.test/2", "title": "Senior Backend"})
-    TenantWorker(client, "u", scrapers=[portal], analyzer=lambda *_: {"match_score": 1, "estimated_salary": 1}).run({"max_offer_experience": 2})
+    TenantWorker(client, "u", scrapers=[portal], analyzer=lambda *_: {"match_score": 50, "estimated_salary": 1}).run({"max_offer_experience": 2})
     assert client.db["job_runs"][0]["stats"]["new"] == 1
 
 

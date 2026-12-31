@@ -1,6 +1,6 @@
 import { containsClaim, findCvClaims, findLetterClaims } from "../../../../lib/cv/claims";
 import type { StudioData, StudioVersion } from "../../../../lib/cv/service";
-import type { Claim, CvContent, DocKind, LetterContent } from "../../../../lib/cv/types";
+import type { Claim, CvContent, DocKind, Language, LetterContent } from "../../../../lib/cv/types";
 
 type Content = CvContent | LetterContent;
 export type StudioState = {
@@ -76,6 +76,9 @@ export async function afterSaving(state: StudioState, save: () => Promise<string
   if (!doc) return;
   await next(doc.dirty ? await save() : doc.id);
 }
+
+/** Para proponer el idioma del documento: el de la oferta. */
+export const offerLanguage = (text: string): Language => (text.match(/\b(the|and|with|you|for)\b/gi)?.length ?? 0) > (text.match(/\b(el|la|los|con|para|que|una?)\b/gi)?.length ?? 0) ? "en" : "es";
 
 const withoutSentence = (text: string, claim: Claim) =>
   text.split(/(?<=[.!?])\s+/).filter((sentence) => !containsClaim(sentence, claim)).join(" ");
