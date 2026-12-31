@@ -26,7 +26,7 @@ export default function Today({ jobs, range, loading, applications, update, goTo
   if (loading && !jobs.length) return <div className="placeholder">Cargando ofertas…</div>;
   return <>
     {undo && <p className="notice" role="status">{undo.text} <button className="link-button" onClick={() => { setUndo(null); void update(undo.job, undo.patch); }}>Deshacer</button></p>}
-    {picks.length > 0 && <p className="today-lead">{sent ? `Hoy llevas ${plural(sent, "solicitada", "solicitadas")} de ${DAILY}.` : "Primero, las que marcaste como «Interesado»; después, las que mejor encajan contigo."} «Preparar solicitud» te deja el CV, la carta y el enlace en una pantalla. Enviarla es cosa tuya.</p>}
+    {picks.length > 0 && <p className="today-lead">{sent ? `Hoy llevas ${plural(sent, "solicitada", "solicitadas")} de ${DAILY}.` : "Primero, las que marcaste como «Interesado»; después, las que mejor encajan contigo."} Tras cada búsqueda se crean solos el CV y la carta que falten; «Preparar solicitud» te deja el CV, la carta y el enlace en una pantalla. Enviarla es cosa tuya.</p>}
     {picks.map((job) => <Card key={job.id} job={job} onOpen={() => setOpenId(job.id)}
       onSent={() => void change(job, { status: "Aplicado" }, `«${job.title}» está en Candidaturas.`, { status: job.status as Status })}
       onDiscard={(reason) => void change(job, { archived: true, reason }, `«${job.title}» está en Archivadas.${reason ? " Las parecidas bajan puestos." : ""}`, { archived: false })} />)}

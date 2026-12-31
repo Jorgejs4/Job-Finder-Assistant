@@ -21,3 +21,10 @@ export const workflowConfigSchema = z.object({
   reanalysis_limit: z.number().int().min(0).max(2000).default(0),
 }).refine(({ min_offer_experience: min, max_offer_experience: max }) => min === null || max === null || min <= max, "La experiencia mínima no puede ser mayor que la máxima");
 export type WorkflowConfig = z.infer<typeof workflowConfigSchema>;
+
+/** Lo que has guardado que quieres ver. Sin guardar vale el mínimo por defecto del esquema; null es que no quieres mínimo. */
+export function savedRange(workflow: Record<string, unknown> | undefined, internships?: boolean) {
+  const years = (key: "min_offer_experience" | "max_offer_experience") => workflowConfigSchema.shape[key].safeParse(workflow?.[key] ?? null).data ?? null;
+  const minSalary = workflowConfigSchema.shape.min_salary.safeParse(workflow?.min_salary).data ?? null;
+  return { min: years("min_offer_experience"), max: years("max_offer_experience"), minSalary, internships };
+}
