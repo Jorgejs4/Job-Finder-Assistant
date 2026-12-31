@@ -121,7 +121,7 @@ export function toCsv(jobs: Job[]): string {
   return "\ufeff" + [["Título", "Empresa", "Ubicación", "Modalidad", "Fuente", "Estado", "Encaje", "Salario", "Salario estimado", "Salario por hora", "Añadida"], ...rows].map((row) => row.map(cell).join(",")).join("\r\n");
 }
 
-export const REMINDER_DAYS = 5;
+export const REMINDER_DAYS = 7;
 export const daysSince = (iso: string | undefined, now = Date.now()) => (iso ? Math.max(0, Math.floor((now - Date.parse(iso)) / 86_400_000)) : null);
 
 /** Días esperando respuesta: desde que aplicaste o desde la última vez que les escribiste. Solo en «Aplicado». */

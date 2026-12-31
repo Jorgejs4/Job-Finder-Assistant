@@ -11,7 +11,7 @@ const isScore = (value: unknown): value is number => Number.isInteger(value) && 
 async function load(db: Db, userId: string) {
   const profile = must(await db.from("user_profiles").select("preferences").eq("id", userId).single(), "No se pudo leer tu configuración.") as { preferences: { notify?: Partial<Notify> } | null };
   const saved = profile.preferences?.notify;
-  const notify: Notify = { telegram_chat: typeof saved?.telegram_chat === "number" ? saved.telegram_chat : null, min_score: isScore(saved?.min_score) ? saved.min_score : 70 };
+  const notify: Notify = { telegram_chat: typeof saved?.telegram_chat === "number" ? saved.telegram_chat : null, min_score: isScore(saved?.min_score) ? saved.min_score : 80 };
   return { preferences: profile.preferences, notify };
 }
 
