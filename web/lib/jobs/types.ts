@@ -9,7 +9,7 @@ export const isStatus = (value: unknown): value is Status => STATUSES.includes(v
 /** Lo mínimo de cada oferta para filtrar, ordenar y contar sin volver al servidor. */
 export type Job = {
   id: string; title: string; company: string; location: string; source: string; status: Status; archived: boolean; archiveReason: string;
-  createdAt: string; score: number | null; mode: string; salary: number; /** Tope si la oferta da un rango; si no, 0. */ salaryMax: number; salaryEstimated: boolean; /** «15–30 €/h»; vacío si no paga por hora. */ hourly: string; tech: string[];
+  createdAt: string; score: number | null; mode: string; salary: number; /** Tope si la oferta da un rango; si no, 0. */ salaryMax: number; salaryEstimated: boolean; /** Por hora y su equivalente al año; vacío si no paga por hora. */ hourly: string; tech: string[];
   /** Años que pide la oferta; null si no lo dice. */
   experience: number | null; closed: boolean; lastSeen: string; internship: boolean;
   /** Puntos que pierde por parecerse a una que descartaste; `score` ya los lleva restados. */
@@ -19,7 +19,7 @@ export type Job = {
 export const SLIM_COLUMNS = [
   "id,title,company,location,source,status,archived,archive_reason,created_at,salary_min,salary_max,is_remote,sync_status,last_seen_at",
   "score:analysis->match_score", "mode:analysis->>work_mode", "salary:analysis->>salary", "estimated:analysis->>estimated_salary",
-  "is_estimate:analysis->salary_is_estimate", "tech:analysis->tech_stack", "years:analysis->required_experience", "stated_years:raw_data->required_years", "hourly:analysis->hourly_pay",
+  "is_estimate:analysis->salary_is_estimate", "tech:analysis->tech_stack", "years:analysis->required_experience", "stated_years:raw_data->required_years", "hourly:analysis->hourly_pay", "shown_hourly:raw_data->shown_hourly_pay",
 ].join(",");
 
 /** Lo dice el título. La descripción no sirve: muchas ofertas normales hablan de buenas prácticas o de convenios. */
@@ -35,16 +35,17 @@ export function parseSalary(value: unknown): number {
 }
 
 const rate = (value: number) => value.toLocaleString("es-ES", { minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2 });
-/** El sueldo por hora que guarda el buscador, para leerlo: «15–30 €/h», «hasta 55 €/h». */
+const YEAR_HOURS = 2080; // Jornada completa: igual que PER_YEAR["hourly"] del buscador.
+/** El sueldo por hora que guarda el buscador y lo que sería al año: «15–30 €/h (≈ 31.200–62.400 €/año a jornada completa)». */
 export function hourlyText(pay: unknown): string {
   const { min, max, currency } = (pay || {}) as { min?: unknown; max?: unknown; currency?: unknown };
   if (typeof max !== "number" || typeof currency !== "string") return "";
-  const amount = typeof min !== "number" ? `hasta ${rate(max)}` : min < max ? `${rate(min)}–${rate(max)}` : rate(max);
-  return `${amount} ${currency}/h`;
+  const amount = (hours: number, show: (value: number) => string) => typeof min !== "number" ? `hasta ${show(max * hours)}` : min < max ? `${show(min * hours)}–${show(max * hours)}` : show(max * hours);
+  return `${amount(1, rate)} ${currency}/h (≈ ${amount(YEAR_HOURS, (value) => Math.round(value).toLocaleString("es-ES"))} ${currency}/año a jornada completa)`;
 }
 
 export const euros = (value: number) => `${value.toLocaleString("es-ES")} €`;
-/** El sueldo de la oferta en una línea. Por hora no se pasa a un año: nadie dice cuántas horas son. */
+/** El sueldo de la oferta en una línea. */
 export function payText(job: Pick<Job, "salary" | "salaryMax" | "salaryEstimated" | "hourly">, full = false): string {
   if (job.hourly) return job.hourly;
   if (!(job.salary > 0)) return "";
@@ -85,7 +86,7 @@ export function toJob(row: any): Job {
     salary: direct || parseSalary(row.estimated),
     salaryMax: stated && top > stated ? top : 0,
     salaryEstimated: stated ? false : direct ? row.is_estimate === true : true,
-    hourly: hourlyText(row.hourly),
+    hourly: hourlyText(row.hourly || row.shown_hourly),
     tech: Array.isArray(row.tech) ? row.tech.map(String) : [],
     experience: [row.years, row.stated_years].find((value) => typeof value === "number" && value >= 0) ?? null,
     internship: isInternship(row.title),

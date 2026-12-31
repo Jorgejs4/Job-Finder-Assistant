@@ -17,7 +17,7 @@ from typing import Any, Callable, Iterable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from utils.gemini_client import GeminiExhausted
-from utils.offer_facts import REPEATED_REASON, clean_company, clean_line, clean_location, clean_text, repeated, stated_salary, stated_years, with_facts
+from utils.offer_facts import REPEATED_REASON, clean_company, clean_line, clean_location, clean_text, hourly_pay, repeated, stated_salary, stated_years, with_facts
 from utils.offer_rules import AREA_REASON, ELSEWHERE_REASON, OFF_PROFILE_REASON, is_remote, is_remote_job, outside_experience, required_years, workplace
 from utils.tenant_repository import Job, JobRun, TenantRepository
 from utils.workflow_config import WorkflowConfig
@@ -138,7 +138,7 @@ LEVELS = {
     "titulo": ({"titulo"}, "tener el título terminado"),
     "estudios": ({"estudios", "titulo"}, "esos estudios"),
 }
-ANALYSIS_RULES = 4  # Se sube cuando cambia lo que se pide a la IA: las ofertas que ves se vuelven a analizar una vez.
+ANALYSIS_RULES = 5  # Se sube cuando cambia lo que se pide a la IA: las ofertas que ves se vuelven a analizar una vez.
 ESSENTIAL_WEIGHT = 0.4  # Parte de la nota que sale de los requisitos imprescindibles; el resto es la afinidad con el puesto.
 LOW_SCORE = 40  # Igual que LOW_SCORE en web/lib/jobs/query.ts: con menos nota, «Mis ofertas» la oculta.
 
@@ -195,6 +195,8 @@ def proven(requirements: list[dict[str, Any]], cv_text: str, studies: dict[str, 
         if not real or not _names(missing) & _names(text) - _names(evidence):
             missing = ""
         needs, shows, quote = item["needs"], item["shows"], f" {_plain(evidence)} "
+        if needs == "experiencia" and _names(text) <= _names(evidence):
+            needs = "conocimiento"  # Solo el nombre («Python»): la oferta no pide ningún nivel.
         if needs in ("estudios", "titulo"):
             needs = "estudios" if admits_students else "titulo"
         for degree, level in (studies or {}).items():
@@ -484,6 +486,15 @@ class TenantWorker:
         self._apply(back, {"archived": False, "archive_reason": None})
         print(f"[Repetidas] {len(away)} archivadas y {len(back)} recuperadas")
 
+    def _keep_hourly_pay(self) -> None:
+        """El sueldo por hora de las que aún no tienen análisis, que es donde lo lee la web."""
+        for job in self.saved.values():
+            if job.analysis:
+                continue
+            pay = hourly_pay(job)
+            if pay != (job.raw_data or {}).get("shown_hourly_pay"):
+                self._apply([job], {"raw_data": {**(job.raw_data or {}), "shown_hourly_pay": pay}})
+
     def _filter_area(self, locations: list[str]) -> None:
         """Archiva lo que queda lejos de tus lugares y recupera lo que ya no. Si Gemini falla, no cambia nada."""
         if not self.far_places:
@@ -694,6 +705,7 @@ class TenantWorker:
             self._report("analyze", stats["analyzed"], total)
             if limit and stats["analyzed"] >= limit:
                 break
+        self._keep_hourly_pay()
         if known is not None:
             stats["new"] = sum(self._shown(job, settings) for url, job in self.saved.items() if url not in known)
         if waiting:

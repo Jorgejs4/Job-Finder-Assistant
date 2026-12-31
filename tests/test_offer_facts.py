@@ -157,3 +157,12 @@ def test_offers_without_the_whole_sheet_are_analyzed_once_more():
     for _ in range(2):
         TenantWorker(client, "u", analyzer=lambda job, _: scored.append(job.title) or full, checker=lambda _: {}).run({})
     assert scored == ["Dev"] and rows(client)["Dev"]["analysis"]["cover_letter"] == "Mi carta"
+
+
+def test_offers_without_analysis_keep_their_hourly_pay():
+    client = Client()
+    save(client, LINK(1), description="15–30 € por hora. " + LONG)
+    worker = TenantWorker(client, "u")
+    worker._load_saved()
+    worker._keep_hourly_pay()
+    assert TenantRepository(client, "u").list_jobs()[0].raw_data["shown_hourly_pay"] == {"min": 15, "max": 30, "currency": "€"}
