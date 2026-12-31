@@ -126,6 +126,9 @@ class OfferAnalysis(BaseModel):
     required_experience: int = Field(
         description="Años de experiencia que pide la empresa (0=junior, 5=senior sin número, -1=no lo dice). Máximo 20."
     )
+    admits_students: str = Field(
+        description="Frase copiada tal cual de la oferta que admite a quien todavía no ha terminado sus estudios. Vacía si no hay ninguna."
+    )
     tailored_advice: str = Field(
         description="Consejos concretos en español para adaptar el CV a esta oferta específica."
     )
@@ -270,7 +273,8 @@ class GeminiClient:
         5. SALARY_IS_ESTIMATE: True si estimaste el salario porque la oferta no lo mencionaba.
         6. REQUIRED_EXPERIENCE: Años de experiencia que pide la empresa, no los que tiene el candidato (0=junior, 5=senior sin número, -1=no lo dice). Máximo 20.
         7. TAILORED_ADVICE: Consejos concretos en español para adaptar el CV a esta oferta. Sé específico y personalizado, sin atribuir al candidato nada que no esté en su currículum.
-        8. REQUIREMENTS: Lo que la oferta pide al candidato: experiencia, estudios, tecnologías, idiomas, permisos o disponibilidad.
+        8. ADMITS_STUDENTS: Frase de la oferta, copiada tal cual y sin traducir, que admite a quien todavía está estudiando (estudiantes, cursando, prácticas o becas con convenio). Los recién titulados ya han terminado. Vacía si no hay ninguna.
+        9. REQUIREMENTS: Lo que la oferta pide al candidato: experiencia, estudios, tecnologías, idiomas, permisos o disponibilidad.
            - Solo lo que dice el texto. No añadas lo habitual en puestos parecidos, ni funciones del puesto ni lo que ofrece la empresa.
            - Cada requisito por separado y una sola vez: «Java, Spring y Docker» son tres. Si acepta varias alternativas, es un solo requisito y basta con cumplir una.
            - ESSENTIAL es False si la oferta dice que se valora, es un plus o es deseable.

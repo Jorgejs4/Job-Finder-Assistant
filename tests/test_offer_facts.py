@@ -90,7 +90,7 @@ def test_the_portal_wins_over_the_ai():
     class Gemini:
         def analyze_offer(self, *args):
             self.args = args
-            return SimpleNamespace(model_dump=lambda: {"match_score": 50, "work_mode": "Presencial", "required_experience": 9, "estimated_salary": 60000, "salary_is_estimate": True})
+            return SimpleNamespace(model_dump=lambda: {"match_score": 50, "work_mode": "Presencial", "required_experience": 9, "estimated_salary": 60000, "salary_is_estimate": True, "admits_students": ""})
 
     gemini = Gemini()
     job = Job(title="Dev", location="Sevilla (Híbrido)", description="Experiencia requerida: 2 años\nHola", salary_min=24000, salary_max=30000)
@@ -117,7 +117,7 @@ def test_saved_offers_are_corrected_too_without_touching_your_decisions():
 def test_new_offers_enter_clean_with_the_facts_of_the_portal():
     client = Client()
     text = f"Experiencia requerida: 2 años\nSalario: 24.000 € - 27.000 € Bruto/año\n{LONG}"
-    analyzer = lambda job, settings: analyze_job(SimpleNamespace(analyze_offer=lambda *_: SimpleNamespace(model_dump=lambda: {"match_score": 60, "work_mode": "Presencial", "required_experience": 7, "estimated_salary": 1, "salary_is_estimate": True})), "cv", job, settings)
+    analyzer = lambda job, settings: analyze_job(SimpleNamespace(analyze_offer=lambda *_: SimpleNamespace(model_dump=lambda: {"match_score": 60, "work_mode": "Presencial", "required_experience": 7, "estimated_salary": 1, "salary_is_estimate": True, "admits_students": ""})), "cv", job, settings)
     TenantWorker(client, "u", scrapers=[Portal(offer(1, title=" Dev  PHP ", location="100% remoto (100% remoto)"))], analyzer=analyzer, readers={"tecnoempleo.com": lambda _: (text, "open")}, sleep=lambda _: None).run({})
     job = rows(client)["Dev PHP"]
     assert (job["location"], job["salary_min"], job["salary_max"], job["raw_data"]["required_years"]) == ("Remoto", 24000, 27000, 2)

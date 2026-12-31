@@ -130,14 +130,15 @@ def job_years(job: Job) -> int | None:
     return years if isinstance(years, int) else (job.raw_data or {}).get("required_years")
 
 
-NOTHING = ("", "nada", "ninguna", "ninguno", "no falta nada")
+# Palabras que unen y no nombran nada.
+LINKS = set("a al con de del e el en la las los o para por sin u un una y and for in of or the to with".split())
 # Nivel que pide la oferta: los del CV que lo cumplen y qué falta con cualquier otro.
 LEVELS = {
     "experiencia": ({"experiencia"}, "experiencia demostrada"),
     "titulo": ({"titulo"}, "tener el título terminado"),
     "estudios": ({"estudios", "titulo"}, "esos estudios"),
 }
-ANALYSIS_RULES = 3  # Se sube cuando cambia lo que se pide a la IA: las ofertas que ves se vuelven a analizar una vez.
+ANALYSIS_RULES = 4  # Se sube cuando cambia lo que se pide a la IA: las ofertas que ves se vuelven a analizar una vez.
 ESSENTIAL_WEIGHT = 0.4  # Parte de la nota que sale de los requisitos imprescindibles; el resto es la afinidad con el puesto.
 LOW_SCORE = 40  # Igual que LOW_SCORE en web/lib/jobs/query.ts: con menos nota, «Mis ofertas» la oculta.
 
@@ -150,44 +151,74 @@ def with_score(analysis: dict[str, Any]) -> dict[str, Any]:
     return {**analysis, "affinity": affinity, "match_score": score}
 
 
-def proven(requirements: list[dict[str, Any]], cv_text: str) -> list[dict[str, Any]]:
+def _plain(text: str) -> str:
+    return " ".join(re.findall(r"[^\W_]+", text.casefold()))
+
+
+def _quoted(phrase: str, text: str) -> bool:
+    """Si la frase está de verdad en el texto."""
+    words, text = _plain(phrase).split(), f" {_plain(text)} "
+    if not words:
+        return False
+    if f" {' '.join(words)} " in text:
+        return True
+    # Al copiar una frase larga puede saltarse alguna palabra.
+    runs = [f" {' '.join(words[index:index + 3])} " for index in range(len(words) - 2)]
+    return len(runs) > 1 and sum(run in text for run in runs) >= 0.7 * len(runs)
+
+
+def _names(text: str) -> set[str]:
+    """Palabras con significado, sin género ni plural; «C++» y «C#» no son «C»."""
+    return {word.rstrip("aeos") or word for word in re.findall(r"[^\W_]+[+#]*", text.casefold()) if word not in LINKS}
+
+
+def study_levels(content: dict[str, Any] | None) -> dict[str, str]:
+    """Estudios del CV confirmado y si están terminados, según sus fechas."""
+    levels = {}
+    for item in (content or {}).get("education") or []:
+        period = str(item.get("year") or "")
+        end = re.search(r"(\d{4})\W*$", period)
+        if end:
+            levels[_plain(item["degree"])] = "titulo" if int(end[1]) <= datetime.now(timezone.utc).year else "estudios"
+        elif re.search(r"\d{4}\s*[-–—]", period):  # «2022-Actualidad»
+            levels[_plain(item["degree"])] = "estudios"
+    return levels
+
+
+def proven(requirements: list[dict[str, Any]], cv_text: str, studies: dict[str, str] | None = None, admits_students: bool = False) -> list[dict[str, Any]]:
     """Requisitos de la oferta. Solo se cumple si una frase que está en el CV lo cubre entero y con el nivel que se pide."""
-    plain = lambda text: " ".join(re.findall(r"[^\W_]+", text.casefold()))
-    cv = f" {plain(cv_text)} "
-
-    def quoted(evidence: str) -> bool:
-        words = plain(evidence).split()
-        if not words:
-            return False
-        if f" {' '.join(words)} " in cv:
-            return True
-        # Al copiar una frase larga puede saltarse alguna palabra.
-        runs = [f" {' '.join(words[index:index + 3])} " for index in range(len(words) - 2)]
-        return len(runs) > 1 and sum(run in cv for run in runs) >= 0.7 * len(runs)
-
     checked: dict[str, dict[str, Any]] = {}
     for item in requirements:
         text, evidence, missing = (clean_line(item[name]) for name in ("text", "evidence", "missing"))
-        real = quoted(evidence)
-        if not real or plain(missing) in NOTHING:
+        real = _quoted(evidence, cv_text)
+        # Lo que falta tiene que ser algo que pida la oferta: «experiencia práctica» o «título finalizado» son nivel, y eso se decide abajo.
+        if not real or not _names(missing) & _names(text) - _names(evidence):
             missing = ""
-        enough, lack = LEVELS.get(item["needs"], (None, ""))
-        if real and not missing and enough and item["shows"] not in enough:
+        needs, shows, quote = item["needs"], item["shows"], f" {_plain(evidence)} "
+        if needs in ("estudios", "titulo"):
+            needs = "estudios" if admits_students else "titulo"
+        for degree, level in (studies or {}).items():
+            if f" {degree} " in quote or quote in f" {degree} ":
+                shows = level
+        enough, lack = LEVELS.get(needs, (None, ""))
+        if real and not missing and enough and shows not in enough:
             missing = lack
         if text:
-            checked.setdefault(plain(text), {
+            checked.setdefault(_plain(text), {
                 "text": text, "essential": bool(item["essential"]), "met": real and not missing,
                 "evidence": evidence if real else "", "missing": missing,
+                "needs": needs, "shows": shows,
             })
     return list(checked.values())
 
 
-def analyze_job(gemini: Any, cv_text: str, job: Job, settings: WorkflowConfig) -> dict[str, Any]:
+def analyze_job(gemini: Any, cv_text: str, job: Job, settings: WorkflowConfig, studies: dict[str, str] | None = None) -> dict[str, Any]:
     """Encaje, salario, experiencia y consejos. El CV y la carta se crean bajo demanda en la web."""
     analysis = gemini.analyze_offer(cv_text, job.title, job.description or job.title, settings.years_of_experience, job.location or "").model_dump()
     if analysis["required_experience"] < 0:
         analysis["required_experience"] = None
-    analysis["requirements"] = proven(analysis.get("requirements") or [], cv_text)
+    admits_students = _quoted(analysis.pop("admits_students"), f"{job.title} {job.description}")
+    analysis["requirements"] = proven(analysis.get("requirements") or [], cv_text, studies, admits_students)
     return {**with_score(with_facts(job, analysis)), "rules": ANALYSIS_RULES, "details_pending": False}  # Hay análisis antiguos a los que les faltaban los detalles.
 
 
@@ -840,7 +871,7 @@ def _build(client: Any, user_id: str, settings: WorkflowConfig) -> TenantWorker:
         client,
         user_id,
         scrapers=role_scrapers,
-        analyzer=lambda job, config: analyze_job(gemini, text, job, config),
+        analyzer=lambda job, config: analyze_job(gemini, text, job, config, study_levels(confirmed)),
         off_profile=lambda titles: gemini.off_profile_titles(profession, titles),
         profile_key=_hash(text),
         checker=check_jobs,

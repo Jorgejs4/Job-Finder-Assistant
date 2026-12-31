@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from utils.gemini_client import OfferAnalysis, Requirement
 from utils.tenant_repository import Job
 from utils.workflow_config import WorkflowConfig
-from worker.tenant_worker import TenantWorker, _hash, ANALYSIS_RULES, LOW_SCORE, analyze_job, proven, with_score
+from worker.tenant_worker import TenantWorker, _hash, ANALYSIS_RULES, LOW_SCORE, analyze_job, proven, study_levels, with_score
 
 
 class FakeGemini:
@@ -15,7 +15,7 @@ class FakeGemini:
 
     def analyze_offer(self, *_):
         self.calls += 1
-        return OfferAnalysis(**{"match_score": 80, "tech_stack": ["Python"], "work_mode": "Remoto", "estimated_salary": 30000, "salary_is_estimate": True, "required_experience": 2, "tailored_advice": "Destaca Python", "requirements": [], **self.values})
+        return OfferAnalysis(**{"match_score": 80, "tech_stack": ["Python"], "work_mode": "Remoto", "estimated_salary": 30000, "salary_is_estimate": True, "required_experience": 2, "tailored_advice": "Destaca Python", "admits_students": "", "requirements": [], **self.values})
 
 
 class FakeRepo:
@@ -107,16 +107,63 @@ def test_a_requirement_with_a_missing_part_is_not_met():
 
 
 def test_a_requirement_needs_the_level_the_offer_asks_for():
-    def missing(needs, shows, part=""):
-        item = proven([requirement("Inglés B2", needs=needs, shows=shows, missing=part)], CV)[0]
+    def missing(needs, shows, part="", students=False):
+        item = proven([requirement("Inglés B2", text="Python y Docker", needs=needs, shows=shows, missing=part)], CV, admits_students=students)[0]
         assert item["met"] == (not item["missing"])
         return item["missing"]
 
     levels = ["conocimiento", "experiencia", "estudios", "titulo", "otro"]
     accepted = {needs: [shows for shows in levels if not missing(needs, shows)] for needs in levels}
-    assert accepted == {"conocimiento": levels, "experiencia": ["experiencia"], "estudios": ["estudios", "titulo"], "titulo": ["titulo"], "otro": levels}
+    assert accepted == {"conocimiento": levels, "experiencia": ["experiencia"], "estudios": ["titulo"], "titulo": ["titulo"], "otro": levels}
+    assert not missing("titulo", "estudios", students=True) and not missing("estudios", "estudios", students=True)
     assert missing("titulo", "estudios") == "tener el título terminado"
     assert missing("experiencia", "conocimiento", "Docker") == "Docker"  # Lo concreto dice más que el nivel.
+
+
+def test_what_is_missing_must_be_something_the_offer_asks_for():
+    def missing(text, part, needs="conocimiento"):
+        return proven([requirement("Python", text=text, missing=part, needs=needs, shows="conocimiento")], CV)[0]["missing"]
+
+    assert missing("Conocimientos de Python", "experiencia práctica") == ""  # El nivel no lo decide esta frase.
+    assert missing("Dominio de Python", "experiencia práctica", "experiencia") == "experiencia demostrada"
+    assert missing("Python y Go", "Go") == "Go"
+    assert missing("Montaje en rack", "servidores y racks") == "servidores y racks"
+    assert missing("Ingeniero eléctrico", "rama eléctrica") == "rama eléctrica"
+    assert missing("Python y C++", "C++") == "C++"
+    c = proven([requirement("C", text="C y C++", missing="C++")], "Programo en C")[0]
+    assert (c["met"], c["missing"]) == (False, "C++")
+
+
+def test_unfinished_studies_count_the_same_whatever_gemini_says():
+    year = datetime.now(timezone.utc).year
+    studies = study_levels({"education": [
+        {"degree": "Grado en Química", "year": "2022-Actualidad"}, {"degree": "Máster en Datos", "year": f"{year} - {year + 1}"},
+        {"degree": "Bachillerato", "year": "2018 - 2020"}, {"degree": "FP de Cocina", "year": "Junio 2021"}, {"degree": "Curso", "year": ""},
+    ]})
+    assert studies == {"grado en química": "estudios", "máster en datos": "estudios", "bachillerato": "titulo", "fp de cocina": "titulo"}
+    assert study_levels(None) == {}
+    cv = "Grado en Química, Universidad de Vigo. Bachillerato"
+    for needs in ("estudios", "titulo"):
+        for shows in ("estudios", "titulo", "otro"):
+            for part in ("", "Finalización del grado"):
+                item = requirement("Grado en Química, Universidad de Vigo", text="Grado en Química", needs=needs, shows=shows, missing=part)
+                assert proven([item], cv, studies)[0]["missing"] == "tener el título terminado"
+                assert proven([item], cv, studies, admits_students=True)[0]["met"]
+                assert proven([requirement("Bachillerato", text="Bachillerato", needs=needs, shows=shows)], cv, studies)[0]["met"]
+
+
+def test_students_are_admitted_only_with_words_from_the_offer():
+    def met(quote, description):
+        gemini = FakeGemini(admits_students=quote, requirements=[requirement("Grado en Química", text="Grado", needs="estudios", shows="estudios")])
+        job = make_job({})
+        job.description = description
+        out = analyze_job(gemini, "Grado en Química", job, SETTINGS)
+        assert "admits_students" not in out
+        return out["requirements"][0]["met"]
+
+    assert met("cursando el último año", "Buscamos a alguien cursando el último año de carrera.")
+    assert not met("cursando el último año", "Buscamos a alguien con el grado terminado.")
+    assert not met("", "Buscamos a alguien con el grado terminado.")
 
 
 def test_requirements_are_not_repeated_or_empty():
