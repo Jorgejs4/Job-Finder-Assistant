@@ -6,7 +6,7 @@ import pytest
 
 from tests.test_area_and_texts import LINK, Portal, offer, rows
 from tests.test_offer_filters import Client, ago
-from utils.offer_facts import REPEATED_REASON, clean_company, clean_location, clean_text, stated_mode, stated_salary, stated_years
+from utils.offer_facts import REPEATED_REASON, clean_company, clean_location, clean_text, hourly_in_text, hourly_pay, stated_mode, stated_salary, stated_years
 from utils.tenant_repository import Job, TenantRepository
 from utils.workflow_config import WorkflowConfig
 from worker.tenant_worker import TenantWorker, analyze_job
@@ -53,6 +53,37 @@ def test_mode_stated_by_the_portal(args, mode):
 ])
 def test_facts_from_the_offer_sheet(text, years, salary):
     assert stated_years(text) == years and stated_salary(text) == salary
+
+
+@pytest.mark.parametrize("text, low, high, currency", [
+    ("15–30 € por hora: tú decides", 15, 30, "€"), ("Salario: 42 € - 60 € Bruto/hora", 42, 60, "€"), ("Sueldo: 30,00€-200,00€ la hora", 30, 200, "€"), ("Tarifa: 46 €/hora.", 46, 46, "€"),
+    ("Tarifa máxima: 31,40 €/hora", None, 31.4, "€"), ("Freelance contract up to 55€/hour", None, 55, "€"), ("AI Engineer | Upto $85/hr", None, 85, "$"), ("earning potential of 9.50 EUR per hour", 9.5, 9.5, "€"),
+    ("ranges from $80–$110 USD per hour, based", 80, 110, "$"), ("$50–75 per hour (USD)", 50, 75, "$"), ("generally $90-$150+/hr", 90, 150, "$"), ("$32.00 – $40.00 CAD / hour", 32, 40, "CAD"),
+    ("is $17 an hour and a max of 40 hours", 17, 17, "$"), ("Rate: 240-270€/day, 30-33€/hour.", 30, 33, "€"), ("según valía (30-34€h)", 30, 34, "€"), ("$75 - $120 p/hr pending", 75, 120, "$"), ("Horas extra a 12 €/hora\nPagamos 10 €/h", 10, 10, "€"),
+])
+def test_pay_per_hour_in_the_text(text, low, high, currency):
+    assert hourly_in_text(text) == {"min": low, "max": high, "currency": currency}
+
+
+@pytest.mark.parametrize("text", [
+    None, "24.000 € al año", "Plus de nocturnidad: 5 €/hora", "14 €/hora extra", "Jornada de 8 horas, 1.500 €/mes", "0.1583 EUR per task", "20 horas a la semana", "Atendemos 1.200 €/hora", "Ahorra 24/7 y 40 h", "2 € / hoja",
+])
+def test_what_is_not_pay_per_hour(text):
+    assert hourly_in_text(text) is None
+
+
+def test_yearly_pay_of_the_portal_wins_over_a_loose_hourly_figure():
+    text = "Hasta 50 €/h en proyectos"
+    pay = lambda **extra: hourly_pay(Job(title="Dev", description=text, **extra))
+    assert pay(salary_min=30000, salary_max=36000) is None and pay() == {"min": None, "max": 50, "currency": "€"} and pay(salary_min=104000)
+    assert pay(raw_data={"hourly_pay": {"min": 9, "max": 12, "currency": "€"}})["max"] == 12
+
+
+def test_saved_offers_get_their_hourly_pay_without_asking_gemini():
+    client = Client()
+    save(client, LINK(1), description="15–30 € por hora. " + LONG, salary_min=31200, salary_max=62400, analysis={"match_score": 50, "affinity": 50, "estimated_salary": 46800})
+    TenantWorker(client, "u", scrapers=[]).run({"locations": ["Sevilla"]})
+    assert TenantRepository(client, "u").list_jobs()[0].analysis["hourly_pay"] == {"min": 15, "max": 30, "currency": "€"}
 
 
 def test_the_portal_wins_over_the_ai():

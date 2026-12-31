@@ -5,7 +5,7 @@ from typing import Any, Dict, List
 import httpx
 
 from scrapers.base_scraper import BaseScraper
-from utils.offer_facts import yearly_euros
+from utils.offer_facts import hourly, yearly_euros
 
 _PERIODS = {"annual": "yearly", "hourly": "hourly", "daily": "daily", "weekly": "weekly", "monthly": "monthly"}
 
@@ -28,7 +28,8 @@ class HimalayasScraper(BaseScraper):
         self._filters = {"country": "ES", **({"seniority": "Entry-level,Mid-level"} if junior else {})}
 
     def _format(self, item: Dict[str, Any]) -> Dict[str, Any]:
-        low, high = yearly_euros(item.get("minSalary"), item.get("maxSalary"), _PERIODS.get(item.get("salaryPeriod")), item.get("currency") or "USD")
+        pay = (item.get("minSalary"), item.get("maxSalary"), _PERIODS.get(item.get("salaryPeriod")), item.get("currency") or "USD")
+        low, high = yearly_euros(*pay)
         published = item.get("pubDate")
         return {
             "title": item["title"],
@@ -43,6 +44,7 @@ class HimalayasScraper(BaseScraper):
             "salary_raw": f"{low} - {high}" if low else "",
             "salary_min": low,
             "salary_max": high,
+            "hourly_pay": hourly(*pay),
         }
 
     def scrape_jobs(self, search_query: str, locations: List[str]) -> List[Dict[str, Any]]:

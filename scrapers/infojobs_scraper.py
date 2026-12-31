@@ -6,6 +6,7 @@ from typing import Any, Dict, List
 
 import config
 from scrapers.base_scraper import BaseScraper
+from utils.offer_facts import hourly
 
 
 def _plain(text: str) -> str:
@@ -149,6 +150,7 @@ class InfoJobsScraper(BaseScraper):
         salary = offer.get("salary") or {}
         yearly = (salary.get("range") or {}) if salary.get("period") == "YEAR" else {}
         low, high = yearly.get("min"), yearly.get("max")
+        rate = salary.get("range") or {}
         return {
             "title": title,
             "company": (offer.get("companyName") or "").strip() or "No especificada",
@@ -160,6 +162,7 @@ class InfoJobsScraper(BaseScraper):
             "salary_raw": " - ".join(str(value) for value in (low, high) if value),
             "salary_min": low,
             "salary_max": high,
+            "hourly_pay": hourly(rate.get("min"), rate.get("max"), "hourly" if salary.get("period") == "HOUR" else "", "EUR"),
             "is_remote": "teletrabajo" in _plain(str(offer.get("teleworking") or "")),
             "experience_hint": self._extract_experience_hint(description, title),
         }

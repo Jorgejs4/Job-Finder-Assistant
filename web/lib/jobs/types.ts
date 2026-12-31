@@ -9,7 +9,7 @@ export const isStatus = (value: unknown): value is Status => STATUSES.includes(v
 /** Lo mínimo de cada oferta para filtrar, ordenar y contar sin volver al servidor. */
 export type Job = {
   id: string; title: string; company: string; location: string; source: string; status: Status; archived: boolean; archiveReason: string;
-  createdAt: string; score: number | null; mode: string; salary: number; /** Tope si la oferta da un rango; si no, 0. */ salaryMax: number; salaryEstimated: boolean; tech: string[];
+  createdAt: string; score: number | null; mode: string; salary: number; /** Tope si la oferta da un rango; si no, 0. */ salaryMax: number; salaryEstimated: boolean; /** «15–30 €/h»; vacío si no paga por hora. */ hourly: string; tech: string[];
   /** Años que pide la oferta; null si no lo dice. */
   experience: number | null; closed: boolean; lastSeen: string; internship: boolean;
   /** Puntos que pierde por parecerse a una que descartaste; `score` ya los lleva restados. */
@@ -19,7 +19,7 @@ export type Job = {
 export const SLIM_COLUMNS = [
   "id,title,company,location,source,status,archived,archive_reason,created_at,salary_min,salary_max,is_remote,sync_status,last_seen_at",
   "score:analysis->match_score", "mode:analysis->>work_mode", "salary:analysis->>salary", "estimated:analysis->>estimated_salary",
-  "is_estimate:analysis->salary_is_estimate", "tech:analysis->tech_stack", "years:analysis->required_experience", "stated_years:raw_data->required_years",
+  "is_estimate:analysis->salary_is_estimate", "tech:analysis->tech_stack", "years:analysis->required_experience", "stated_years:raw_data->required_years", "hourly:analysis->hourly_pay",
 ].join(",");
 
 /** Lo dice el título. La descripción no sirve: muchas ofertas normales hablan de buenas prácticas o de convenios. */
@@ -32,6 +32,23 @@ export function parseSalary(value: unknown): number {
   const digits = match[1].trim().replace(/[.,]\d{1,2}$/, "").replace(/\D/g, "");
   const amount = Number(digits) * (match[2] ? 1000 : 1);
   return amount >= 5000 && amount <= 1_000_000 ? amount : 0;
+}
+
+const rate = (value: number) => value.toLocaleString("es-ES", { minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2 });
+/** El sueldo por hora que guarda el buscador, para leerlo: «15–30 €/h», «hasta 55 €/h». */
+export function hourlyText(pay: unknown): string {
+  const { min, max, currency } = (pay || {}) as { min?: unknown; max?: unknown; currency?: unknown };
+  if (typeof max !== "number" || typeof currency !== "string") return "";
+  const amount = typeof min !== "number" ? `hasta ${rate(max)}` : min < max ? `${rate(min)}–${rate(max)}` : rate(max);
+  return `${amount} ${currency}/h`;
+}
+
+export const euros = (value: number) => `${value.toLocaleString("es-ES")} €`;
+/** El sueldo de la oferta en una línea. Por hora no se pasa a un año: nadie dice cuántas horas son. */
+export function payText(job: Pick<Job, "salary" | "salaryMax" | "salaryEstimated" | "hourly">, full = false): string {
+  if (job.hourly) return job.hourly;
+  if (!(job.salary > 0)) return "";
+  return full ? `${euros(job.salary)}${job.salaryMax ? ` – ${euros(job.salaryMax)}` : ""}${job.salaryEstimated ? " (estimado por la IA)" : ""}` : `${job.salaryEstimated ? "≈ " : ""}${euros(job.salary)}`;
 }
 
 /** Modalidad que dice la ubicación («Remoto (Chile)», «Sevilla (Híbrido)»); vacía si solo nombra un lugar. */
@@ -68,6 +85,7 @@ export function toJob(row: any): Job {
     salary: direct || parseSalary(row.estimated),
     salaryMax: stated && top > stated ? top : 0,
     salaryEstimated: stated ? false : direct ? row.is_estimate === true : true,
+    hourly: hourlyText(row.hourly),
     tech: Array.isArray(row.tech) ? row.tech.map(String) : [],
     experience: [row.years, row.stated_years].find((value) => typeof value === "number" && value >= 0) ?? null,
     internship: isInternship(row.title),

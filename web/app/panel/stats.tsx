@@ -12,7 +12,7 @@ export default function Stats({ jobs, skills, loading }: { jobs: Job[]; skills: 
   const [range, setRange] = useState("0");
   const data = useMemo(() => {
     const from = Number(range) ? new Date(Date.now() - Number(range) * 86_400_000).toISOString() : "";
-    const scope = jobs.filter((job) => job.createdAt >= from), analyzed = scope.filter((job) => job.score !== null), real = scope.filter((job) => job.salary && !job.salaryEstimated);
+    const scope = jobs.filter((job) => job.createdAt >= from), analyzed = scope.filter((job) => job.score !== null), real = scope.filter((job) => job.salary && !job.salaryEstimated && !job.hourly);
     const modes = countBy(scope, (job) => job.mode);
     return {
       total: scope.length, good: analyzed.filter((job) => job.score! >= 70).length, salary: median(real.map((job) => job.salary)), withSalary: real.length,

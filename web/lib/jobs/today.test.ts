@@ -5,7 +5,7 @@ import { DAILY, pickToday, sentToday } from "./today";
 import type { Job } from "./types";
 
 const now = new Date(2026, 11, 28, 12).getTime(), iso = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
-const job = (id: string, extra: Partial<Job> = {}): Job => ({ id, title: `Puesto ${id}`, company: "Acme", location: "Sevilla", source: "InfoJobs", status: "Nuevo", archived: false, archiveReason: "", createdAt: "2026-12-01", score: 70, internship: false, mode: "Remoto", salary: 0, salaryMax: 0, salaryEstimated: false, tech: [], experience: 1, closed: false, lastSeen: iso(1), ...extra });
+const job = (id: string, extra: Partial<Job> = {}): Job => ({ id, title: `Puesto ${id}`, company: "Acme", location: "Sevilla", source: "InfoJobs", status: "Nuevo", archived: false, archiveReason: "", createdAt: "2026-12-01", score: 70, internship: false, mode: "Remoto", salary: 0, salaryMax: 0, salaryEstimated: false, hourly: "", tech: [], experience: 1, closed: false, lastSeen: iso(1), ...extra });
 const ids = (jobs: Job[], applications = {}, range = ANY_RANGE) => pickToday(jobs, range, applications, now).map(({ id }) => id);
 
 describe("solicitar hoy", () => {

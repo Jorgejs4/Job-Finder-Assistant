@@ -123,6 +123,6 @@ export function usePanel() {
   return { jobs, setInternships, panel, setPanel, active, addRun, finished, loading, checking, setOpened, range, error, setError, reload, update };
 }
 
-export const euros = (value: number) => `${value.toLocaleString("es-ES")} €`;
+export { euros, payText } from "../../lib/jobs/types";
 export const day = (iso: string, options: Intl.DateTimeFormatOptions = { day: "numeric", month: "short" }) => new Date(iso).toLocaleDateString("es-ES", options);
 export const plural = (count: number, one: string, many: string) => `${count.toLocaleString("es-ES")} ${count === 1 ? one : many}`;

@@ -109,6 +109,7 @@ def test_infojobs_salary_only_when_yearly():
     hourly = offer("b", salary={"range": {"min": 9, "max": 12}, "period": "HOUR"})
     jobs = Portal(page([yearly, hourly])).scrape_jobs("x", ["España"])
     assert [(job["salary_min"], job["salary_max"]) for job in jobs] == [(19000, 23000), (None, None)]
+    assert [job["hourly_pay"] for job in jobs] == [None, {"min": 9, "max": 12, "currency": "€"}]
 
 
 def test_infojobs_stops_at_the_captcha_for_the_rest_of_the_run():

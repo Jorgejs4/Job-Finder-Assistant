@@ -3,7 +3,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { countBy, listed, MAX_YEARS, NO_FILTERS, queryJobs, sliderYears, toCsv, type Filters, type Range, type Sort, type View } from "../../lib/jobs/query";
 import type { Discard } from "../../lib/jobs/discards";
 import { STATUSES, type Job } from "../../lib/jobs/types";
-import { day, euros, plural, type Application, type Patch } from "./data";
+import { day, payText, plural, type Application, type Patch } from "./data";
 import Detail, { dropLabel } from "./detail";
 import YearsFilter from "./years";
 
@@ -86,7 +86,7 @@ export default function Offers({ view, jobs, range, loading, checking, onOpen, a
           <Score value={job.score} />
           <span className="offer-main"><strong>{job.title}</strong><span>{job.company || "Empresa sin indicar"}</span>
             <small>{[job.location, job.location.toLowerCase().includes(job.mode.toLowerCase()) ? "" : job.mode].filter(Boolean).join(", ") || "Sin ubicación"}</small>{job.archived && job.archiveReason && <small>{job.archiveReason}</small>}{job.drop && <small>{dropLabel(job.drop)}</small>}</span>
-          <span className="offer-side">{job.salary > 0 && <b>{job.salaryEstimated ? "≈ " : ""}{euros(job.salary)}</b>}<small>{job.createdAt && day(job.createdAt)}</small>{job.closed && <span className="pill">Cerrada</span>}{job.status !== "Nuevo" && <span className="pill">{job.status}</span>}</span>
+          <span className="offer-side">{payText(job) && <b>{payText(job)}</b>}<small>{job.createdAt && day(job.createdAt)}</small>{job.closed && <span className="pill">Cerrada</span>}{job.status !== "Nuevo" && <span className="pill">{job.status}</span>}</span>
         </button></li>)}
         {found.length > limit && <li><button ref={more} className="link-button more" onClick={() => setLimit(limit + STEP)}>Mostrar más</button></li>}
         {!found.length && !loading && <li className="empty-list">{byYears ? <>Ninguna oferta entra en la experiencia elegida. Amplíala con el control «Experiencia»{unknownYears ? "" : " o incluye las que no lo dicen"}. {filtered && <button className="link-button" onClick={clear}>Quitar filtros</button>}</> : extra.low > 0 && !filters.low ? "Las que hay encajan poco contigo. Puedes verlas con el botón «Ver también las de encaje bajo»." : filtered ? <>Ninguna oferta cumple estos filtros. <button className="link-button" onClick={clear}>Quitar filtros</button></> : view === "unanalyzed" ? "No queda ninguna oferta por analizar." : view === "archived" ? "No tienes ofertas archivadas." : "No hay ofertas disponibles ahora mismo. Lanza una búsqueda desde Búsquedas, o baja el salario mínimo en Configuración."}</li>}

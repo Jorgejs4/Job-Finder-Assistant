@@ -117,8 +117,8 @@ export function skillDemand(jobs: Job[], owned: string[], limit = 15) {
 /** Una hoja de cálculo ejecutaría como fórmula un texto que empiece por estos signos. */
 const cell = (value: unknown) => { const text = String(value ?? ""); return `"${(/^[=+\-@\t\r]/.test(text) ? `'${text}` : text).replace(/"/g, '""')}"`; };
 export function toCsv(jobs: Job[]): string {
-  const rows = jobs.map((job) => [job.title, job.company, job.location, job.mode, job.source, job.status, job.score, job.salary || "", job.salary && job.salaryEstimated ? "Sí" : "", job.createdAt.slice(0, 10)]);
-  return "\ufeff" + [["Título", "Empresa", "Ubicación", "Modalidad", "Fuente", "Estado", "Encaje", "Salario", "Salario estimado", "Añadida"], ...rows].map((row) => row.map(cell).join(",")).join("\r\n");
+  const rows = jobs.map((job) => [job.title, job.company, job.location, job.mode, job.source, job.status, job.score, job.salary || "", job.salary && job.salaryEstimated ? "Sí" : "", job.hourly, job.createdAt.slice(0, 10)]);
+  return "\ufeff" + [["Título", "Empresa", "Ubicación", "Modalidad", "Fuente", "Estado", "Encaje", "Salario", "Salario estimado", "Salario por hora", "Añadida"], ...rows].map((row) => row.map(cell).join(",")).join("\r\n");
 }
 
 export const REMINDER_DAYS = 5;

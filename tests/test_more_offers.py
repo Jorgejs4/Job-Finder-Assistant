@@ -72,6 +72,7 @@ def test_himalayas_asks_for_your_level(years, level, monkeypatch):
     jobs = portal.scrape_jobs("Dev", ["Sevilla"])
     assert len(jobs) == 25 and len(asked) == 2 and {query.get("seniority") for query in asked} == {level} and asked[0]["country"] == "ES"
     assert [job["salary_min"] for job in jobs[:2]] == [None, 41600] and jobs[0]["location"] == "Remoto"  # En dólares no se compara.
+    assert [job["hourly_pay"]["currency"] for job in jobs[:2]] == ["$", "€"]
 
 
 def test_himalayas_stops_when_it_fails(monkeypatch):

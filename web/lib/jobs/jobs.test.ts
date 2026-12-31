@@ -4,10 +4,10 @@ import { archiveReason, planRefilter, workMode, type RuleInput } from "./archive
 import { checkOffer, classify, isCheckable } from "./availability";
 import { queueRun } from "./launch";
 import { ANY_RANGE, countBy, daysSince, inView, median, LOW_SCORE, NO_FILTERS, queryJobs, skillDemand, sliderYears, toCheck, toCsv, yearsLabel, type Filters } from "./query";
-import { isActive, isQueued, isRunning, mergeRuns, percent, QUEUE_LIMIT_MS, RUN_LIMIT_MS } from "./runs";
-import { isInternship, parseSalary, toJob, type Job } from "./types";
+import { blockedPortals, isActive, isQueued, isRunning, mergeRuns, percent, QUEUE_LIMIT_MS, RUN_LIMIT_MS } from "./runs";
+import { hourlyText, isInternship, parseSalary, payText, toJob, type Job } from "./types";
 
-const job = (extra: Partial<Job>): Job => ({ id: "1", title: "Backend", company: "Acme", location: "Sevilla", source: "Indeed", status: "Nuevo", archived: false, archiveReason: "", createdAt: "2026-12-01", score: 50, internship: false, mode: "Remoto", salary: 30000, salaryMax: 0, salaryEstimated: false, tech: [], experience: null, closed: false, lastSeen: new Date().toISOString(), ...extra });
+const job = (extra: Partial<Job>): Job => ({ id: "1", title: "Backend", company: "Acme", location: "Sevilla", source: "Indeed", status: "Nuevo", archived: false, archiveReason: "", createdAt: "2026-12-01", score: 50, internship: false, mode: "Remoto", salary: 30000, salaryMax: 0, salaryEstimated: false, hourly: "", tech: [], experience: null, closed: false, lastSeen: new Date().toISOString(), ...extra });
 const rule = (extra: Partial<RuleInput>): RuleInput => ({ id: "1", title: "Backend", location: "Sevilla, España", description: "", status: "Nuevo", archived: false, archive_reason: null, score: 50, mode: "Presencial", ...extra });
 
 describe("ofertas", () => {
@@ -21,6 +21,12 @@ describe("ofertas", () => {
     expect(toJob({ id: "c", salary_min: 17100, salary_max: 35652, salary: "25000", estimated: "28000", is_estimate: true })).toMatchObject({ salary: 17100, salaryMax: 35652, salaryEstimated: false });
     expect(toJob({ id: "d", salary_min: 21000, salary_max: 21000 })).toMatchObject({ salary: 21000, salaryMax: 0 });
     expect(toJob({ id: "b", score: null }).score).toBeNull();
+  });
+  it("el sueldo por hora se lee por hora, no al año", () => {
+    const paid = toJob({ id: "a", salary_min: 31200, salary_max: 62400, hourly: { min: 15, max: 30, currency: "€" } });
+    expect([payText(paid), payText(paid, true), paid.salary]).toEqual(["15–30 €/h", "15–30 €/h", 31200]);
+    expect([{ min: null, max: 55, currency: "€" }, { min: 9.5, max: 9.5, currency: "€" }, { min: 80, max: 110, currency: "$" }, null, "x", {}].map(hourlyText)).toEqual(["hasta 55 €/h", "9,50 €/h", "80–110 $/h", "", "", ""]);
+    expect([payText(job({ salaryEstimated: true })), payText(job({ salaryMax: 36000 }), true), payText(job({ salary: 0 }))]).toEqual(["≈ 30.000 €", "30.000 € – 36.000 €", ""]);
   });
   it("la modalidad que dice el portal manda sobre la de la IA", () => {
     const mode = (location: string, ai: string, extra = {}) => toJob({ id: "a", source: "TecnoEmpleo", location, mode: ai, ...extra }).mode;
@@ -226,5 +232,23 @@ describe("configuración", () => {
   it("rellena valores y rechaza lo que el buscador no aceptaría", () => {
     expect(workflowConfigSchema.parse({ locations: ["Sevilla", "Sevilla"] })).toMatchObject({ locations: ["Sevilla"], frequency_hours: 12 });
     for (const bad of [{ locations: [] }, { schedule_time: "25:00" }, { frequency_hours: 0 }, { max_jobs_per_scraper: 5000 }, { min_offer_experience: 5, max_offer_experience: 2 }, { max_offer_experience: 21 }]) expect(workflowConfigSchema.safeParse(bad).success).toBe(false);
+  });
+});
+
+describe("portales que no se dejan leer", () => {
+  const info = "InfoJobs: búsqueda incompleta (pide una verificación)", run = (day: number, errors: string[], extra = {}) => ({ status: "completed", started_at: `2026-12-${String(day).padStart(2, "0")}T08:00:00Z`, stats: { new: 0 }, errors, ...extra });
+  it("avisa a la tercera seguida y cuenta la racha entera", () => {
+    expect(blockedPortals([run(12, [info]), run(11, [info])])).toEqual([]);
+    expect(blockedPortals([run(10, []), run(12, [info]), run(13, ["InfoJobs: 0 ofertas (pide una verificación)", "Remotive: 0 ofertas"]), run(11, [info])])).toMatchObject([{ portal: "InfoJobs", runs: 3, reason: "pide una verificación", link: "https://www.infojobs.net" }]);
+  });
+  it("se quita en cuanto el portal vuelve; las que siguen en marcha o no leen portales no cuentan", () => {
+    const three = [run(10, [info]), run(11, [info]), run(12, [info])];
+    expect(blockedPortals([...three, run(13, [])])).toEqual([]);
+    expect(blockedPortals([...three, run(13, [], { status: "running" }), run(14, [], { stats: {} })])).toHaveLength(1);
+  });
+  it("«nada nuevo» y los fallos de una oferta no son bloqueos", () => {
+    const errors = ["LinkedIn: 0 ofertas (nada nuevo desde la última búsqueda)", "https://x.test/1: Gemini no ha respondido (503)"];
+    expect(blockedPortals([10, 11, 12].map((day) => run(day, errors)))).toEqual([]);
+    expect(blockedPortals([10, 11, 12].map((day) => run(day, ["JobSpy/indeed: 0 ofertas (error 403)"])))[0]).toMatchObject({ portal: "Indeed" });
   });
 });

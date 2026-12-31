@@ -6,7 +6,7 @@ import type { Range } from "../../lib/jobs/query";
 import { toRequirements, type Requirement } from "../../lib/jobs/requirements";
 import { DAILY, MIN_TODAY, pickToday, sentToday } from "../../lib/jobs/today";
 import type { Job, Status } from "../../lib/jobs/types";
-import { euros, plural, type Application, type Patch } from "./data";
+import { payText, plural, type Application, type Patch } from "./data";
 import Detail, { applyLink, dropLabel, webLink } from "./detail";
 import DiscardButton from "./discard";
 import { Score } from "./offers";
@@ -50,7 +50,7 @@ function Card({ job, onOpen, onSent, onDiscard }: { job: Job; onOpen: () => void
   const place = job.location.toLowerCase().includes(job.mode.toLowerCase()) ? "" : job.mode;
   return <article className="cv-panel today-card" aria-label={job.title}>
     <header className="detail-head"><div><h2><button onClick={onOpen}>{job.title}</button></h2>
-      <p>{[job.company || "Empresa sin indicar", job.location, place, job.salary > 0 && `${job.salaryEstimated ? "≈ " : ""}${euros(job.salary)}`, job.source].filter(Boolean).join(" · ")}</p></div><Score value={job.score} /></header>
+      <p>{[job.company || "Empresa sin indicar", job.location, place, payText(job), job.source].filter(Boolean).join(" · ")}</p></div><Score value={job.score} /></header>
     {error && <p className="error" role="alert">{error} <button className="link-button" onClick={() => setAttempt(attempt + 1)}>Reintentar</button></p>}
     {!extra && !error && <div className="skeleton" role="status" aria-label="Cargando la oferta"><i /><i /></div>}
     {extra && (extra.requirements ? <><p className="today-fit">{requirementsSummary(extra.requirements)}</p>{extra.requirements.length > 0 && <details><summary>Ver requisitos</summary><Requirements items={extra.requirements} /></details>}</>

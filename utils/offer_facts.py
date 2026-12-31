@@ -42,6 +42,53 @@ def yearly_euros(low: Any, high: Any, interval: Any, currency: Any) -> tuple[int
     return round(min(amounts) * factor), round(max(amounts) * factor)
 
 
+_MONEY = r"(?:€|\$|£|EUR(?:OS?)?|USD|CAD|GBP)"
+_RATE = r"\d{1,3}(?:[.,]\d{1,2})?"
+# «15–30 € por hora», «$80–$110 USD per hour», «42 € - 60 € Bruto/hora».
+_HOURLY = re.compile(
+    rf"(?<![\d.,])(?P<c1>{_MONEY})?\s?(?<![\d.,])(?P<low>{_RATE})\s?(?P<c2>{_MONEY})?(?:\s?(?:[-–—]|to|a|y|and)\s?(?P<c3>{_MONEY})?\s?(?P<high>{_RATE})\s?(?P<c4>{_MONEY})?)?"
+    rf"\+?\s?(?P<c5>{_MONEY})?\s?(?:brut[oa]s?|net[oa]s?|gross|net)?\s?(?:(?:p?/|\b(?:por|per|an|a? ?la)\b)\s?|(?<=€))(?:h|hr|hora|hour)\b", re.IGNORECASE)
+# Un plus o las horas extra no son el sueldo.
+_NOT_PAY = re.compile(r"extra|plus\b|bonus|overtime|nocturn|festiv|guardia|on.call|dieta", re.IGNORECASE)
+_CEILING = re.compile(r"(?:hasta|up ?to|m[áa]xim[oa])\W{0,4}$", re.IGNORECASE)
+_SIGNS = {"USD": "$", "GBP": "£", "CAD": "CAD"}
+
+
+def hourly(low: Any, high: Any, interval: Any, currency: Any) -> dict[str, Any] | None:
+    """Lo que paga por hora, si el portal lo da así. `min` vacío es «hasta»."""
+    amounts = [value for value in (low, high) if isinstance(value, (int, float)) and 3 <= value <= 500]
+    if interval != "hourly" or not amounts:
+        return None
+    return {"min": min(amounts), "max": max(amounts), "currency": _SIGNS.get(currency, currency) if currency not in ("EUR", "", None) else "€"}
+
+
+def hourly_in_text(text: str | None) -> dict[str, Any] | None:
+    """El primer sueldo por hora que dice el texto."""
+    for found in _HOURLY.finditer(text or ""):
+        line = text[max(0, found.start() - 40):found.start()].rsplit("\n", 1)[-1]  # type: ignore[index]
+        signs = [found[name].upper() for name in ("c5", "c4", "c2", "c3", "c1") if found[name]]
+        if not signs or _NOT_PAY.search(line) or _NOT_PAY.match(text[found.end():].lstrip()):  # type: ignore[index]
+            continue
+        code = next((sign for sign in signs if sign in _SIGNS), signs[0])  # «$32 – $40 CAD» son dólares canadienses.
+        low, high = (float(value.replace(",", ".")) if value else None for value in (found["low"], found["high"]))
+        pay = hourly(low, high, "hourly", "EUR" if code.startswith(("€", "EUR")) else code)
+        if pay:
+            return {**pay, "min": None} if high is None and _CEILING.search(line) else pay
+    return None
+
+
+def hourly_pay(job: Any) -> dict[str, Any] | None:
+    """Sueldo por hora de la oferta. Si el portal da un sueldo anual que no sale de esa cifra, manda el del portal."""
+    given = (getattr(job, "raw_data", None) or {}).get("hourly_pay")
+    if given:
+        return given
+    pay = hourly_in_text(clean_text(job.description)) or hourly_in_text(job.title)
+    yearly = [value for value in (getattr(job, "salary_min", None), getattr(job, "salary_max", None)) if value]
+    if pay and yearly and not any(abs(float(value) - (pay["min"] or pay["max"]) * PER_YEAR["hourly"]) <= 1 or abs(float(value) - pay["max"] * PER_YEAR["hourly"]) <= 1 for value in yearly):
+        return None
+    return pay
+
+
 def clean_line(text: str | None) -> str:
     return " ".join(html.unescape(text or "").split())
 
@@ -124,7 +171,10 @@ def with_facts(job: Any, analysis: dict[str, Any]) -> dict[str, Any]:
     low, high = getattr(job, "salary_min", None), getattr(job, "salary_max", None)
     if low:
         facts.update(estimated_salary=round((low + max(high or low, low)) / 2), salary_is_estimate=False)
-    return {**analysis, **facts}
+    pay = hourly_pay(job)
+    if pay:
+        facts["hourly_pay"] = pay
+    return {**{key: value for key, value in analysis.items() if key != "hourly_pay"}, **facts}
 
 
 def _key(job: Any) -> tuple[str, str]:

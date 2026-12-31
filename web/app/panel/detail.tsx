@@ -6,7 +6,7 @@ import { followUpMessage } from "../../lib/jobs/follow-up";
 import { groupRequirements, toRequirements } from "../../lib/jobs/requirements";
 import { isDue, waitingDays } from "../../lib/jobs/query";
 import { STATUSES, type Job, type Status } from "../../lib/jobs/types";
-import { euros, plural, type Application, type Patch } from "./data";
+import { payText, plural, type Application, type Patch } from "./data";
 import DiscardButton from "./discard";
 import { Choice, Score } from "./offers";
 import Requirements, { requirementsSummary } from "./requirements";
@@ -57,7 +57,7 @@ export default function Detail({ job, application, onClose, onUpdate, onArchive 
     {job.status === "Entrevista" && <div className="interview-date"><label className="field"><span>Fecha de la entrevista</span><input type="datetime-local" defaultValue={toLocalInput(application?.interview_at)} onBlur={(e) => { const value = e.target.value ? new Date(e.target.value).toISOString() : null; if (value !== (application?.interview_at ?? null)) void onUpdate({ interview_at: value }); }} /></label>{calendar && <a className="button secondary" href={calendar}>Añadir al calendario</a>}</div>}
     <dl className="facts">
       <Fact name="Ubicación">{job.location}</Fact><Fact name="Modalidad">{job.mode}</Fact>
-      <Fact name="Salario">{job.salary > 0 && `${euros(job.salary)}${job.salaryMax ? ` – ${euros(job.salaryMax)}` : ""}${job.salaryEstimated ? " (estimado por la IA)" : ""}`}</Fact>
+      <Fact name="Salario">{payText(job, true)}</Fact>
       <Fact name="Experiencia">{typeof extra?.experience === "number" && extra.experience >= 0 && (extra.experience ? `${extra.experience} ${extra.experience === 1 ? "año" : "años"}` : "No se pide")}</Fact><Fact name="Fuente">{job.source}</Fact>
     </dl>
     {job.tech.length > 0 && <div className="chips">{job.tech.map((name, i) => <span className="pill" key={i}>{name}</span>)}</div>}

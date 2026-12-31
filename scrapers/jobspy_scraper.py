@@ -4,7 +4,7 @@ from typing import Any, Dict, List
 
 from scrapers.base_scraper import BaseScraper, block_reason
 import config
-from utils.offer_facts import yearly_euros
+from utils.offer_facts import hourly, yearly_euros
 
 
 class JobSpyScraper(BaseScraper):
@@ -77,7 +77,8 @@ class JobSpyScraper(BaseScraper):
                 if hasattr(date_posted, "strftime"):
                     date_posted = date_posted.strftime("%Y-%m-%d")
                 date_posted = str(date_posted).strip() or "Reciente"
-                low, high = yearly_euros(*(row.get(name) for name in ("min_amount", "max_amount", "interval", "currency")))
+                pay = [row.get(name) for name in ("min_amount", "max_amount", "interval", "currency")]
+                low, high = yearly_euros(*pay)
                 source = str(row.get("site", "JobSpy")).strip() or "JobSpy"
                 jobs.append({
                     "title": title,
@@ -91,6 +92,7 @@ class JobSpyScraper(BaseScraper):
                     "salary_raw": f"{low} - {high}" if low else "",
                     "salary_min": low,
                     "salary_max": high,
+                    "hourly_pay": hourly(*pay),
                 })
 
         # Job boards can return the same posting across several providers.
