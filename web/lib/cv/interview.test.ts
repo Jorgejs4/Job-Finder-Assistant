@@ -21,7 +21,7 @@ describe("preparar la entrevista", () => {
     repo.analyses.set("j1", { match_score: 80, tailored_advice: "x", interview_prep: null });
     expect(await run()).toEqual(prep);
     expect(repo.analyses.get("j1")).toEqual({ match_score: 80, tailored_advice: "x", interview_prep: prep });
-    for (const text of ["Docker (contexto: en casa)", "Kubernetes", "Lucía"]) expect(generate.mock.calls[0][0]).toContain(text);
+    for (const text of ["Docker (contexto: en casa)", "Kubernetes", "Lucía", "Tienda", "úsalo de ejemplo"]) expect(generate.mock.calls[0][0]).toContain(text);
     expect([repo.usage, repo.outcomes]).toEqual([["interview"], ["ok"]]);
   });
   it("exige CV confirmado y texto suficiente sin gastar cuota", async () => {

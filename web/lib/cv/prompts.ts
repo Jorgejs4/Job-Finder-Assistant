@@ -82,6 +82,8 @@ Escribe en español de España; si la oferta está en otro idioma, escribe las p
 - key_topics: de 3 a 5 temas que repasar.
 - preparation_tips: de 3 a 5 consejos concretos.
 Cada respuesta sugerida va en primera persona y solo usa hechos de <cv> y <hechos_confirmados>. Si la oferta pide algo que el CV no tiene, la respuesta debe decir con honestidad cómo afrontar esa carencia.
+Cuando un proyecto de <cv> encaje con la pregunta, úsalo de ejemplo en la respuesta y nómbralo. No fuerces los que no encajen.
+Si para completar un ejemplo falta un dato (dificultad, decisión, resultado…), no lo supongas: deja un hueco entre corchetes, como «[qué resultado tuvo]».
 
 ${context(input)}`;
 }
