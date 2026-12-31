@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, json } from "../../../../lib/api";
 import type { StudioData, StudioVersion } from "../../../../lib/cv/service";
 import type { DocKind, LetterContent } from "../../../../lib/cv/types";
+import { applyEmail, mailLink } from "../../../../lib/jobs/contact";
 import type { Status } from "../../../../lib/jobs/types";
 import Answers from "../../../panel/answers";
 import { webLink } from "../../../panel/detail";
@@ -68,6 +69,7 @@ export default function Apply({ email, jobId }: { email: string; jobId: string }
   });
   const copy = async (letter: LetterContent) => { try { await navigator.clipboard.writeText(letter.paragraphs.join("\n\n")); setCopied(true); } catch { setCopied(false); } };
   const pending = offer && (offer.status === "Nuevo" || offer.status === "Interesado");
+  const contact = data && applyEmail(data.offerText), letter = data && latest(data, "cover_letter");
 
   return <Shell email={email} active="today">
     <header className="topbar"><div><p className="eyebrow">{data?.job.company || "PREPARAR SOLICITUD"}</p><h1>{data?.job.title || "Preparar solicitud"}</h1></div></header>
@@ -98,7 +100,9 @@ export default function Apply({ email, jobId }: { email: string; jobId: string }
       <div className="cv-panel"><Answers jobId={jobId} /></div>
       <section className="cv-panel"><h2>Enviarla</h2><p className="muted">Se abre en el portal. La envías tú; cuando vuelvas, te preguntaremos si la has enviado.</p>
         <div className="actions">{offer.link && <a className="button primary" href={offer.link} target="_blank" rel="noreferrer" onClick={() => sessionStorage.setItem(visited, "1")}>Abrir la oferta</a>}
-          {pending && <button className="button secondary" disabled={saving} onClick={() => void mark("Aplicado")}>Ya la he enviado</button>}</div></section>
+          {pending && <button className="button secondary" disabled={saving} onClick={() => void mark("Aplicado")}>Ya la he enviado</button>}</div>
+        {contact && letter && !letter.outdated && letter.claims.length === 0 && <><p className="muted">La oferta pide escribir a {contact}. Se abre en tu correo con la carta escrita: adjunta el CV y envíalo tú. Si tu programa corta el texto, usa «Copiar texto».</p>
+          <div className="actions"><a className="button secondary" href={mailLink(contact, `Candidatura: ${data.job.title}`, (letter.content as LetterContent).paragraphs)} onClick={() => sessionStorage.setItem(visited, "1")}>Preparar correo</a></div></>}</section>
     </article>}
   </Shell>;
 }
