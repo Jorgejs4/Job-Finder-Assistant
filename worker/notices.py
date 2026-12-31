@@ -17,7 +17,7 @@ from worker.availability import is_available
 WEB = "https://jobfinderassistant.vercel.app"
 EVERY = timedelta(hours=20)  # Una vez al día, aunque la hora de la búsqueda baile un poco.
 MAX_OFFERS = 10
-REMINDER_DAYS = 5  # Como en `web/lib/jobs/query.ts`.
+REMINDER_DAYS = 7  # Como en `web/lib/jobs/query.ts`.
 
 
 def _date(value: Any) -> datetime | None:
@@ -109,7 +109,7 @@ def notify(
     last = max(sent, default=None)
     if last and now - last < EVERY:
         return 0, ""
-    offers = new_offers(jobs, settings, int(options.get("min_score", 70)), last or now - timedelta(days=1), now)
+    offers = new_offers(jobs, settings, int(options.get("min_score", 80)), last or now - timedelta(days=1), now)
     due = due_applications(jobs, preferences.get("applications") or {}, last, now)
     if not offers and not due:
         return 0, ""

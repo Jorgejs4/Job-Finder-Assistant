@@ -9,7 +9,7 @@ describe("recordatorios de candidaturas", () => {
     const days = [{ since: ago(8) }, { since: ago(8), followed_at: ago(2) }, { since: ago(1), followed_at: ago(9) }, { since: null }].map((entry) => waitingDays("Aplicado", entry, NOW));
     expect(days).toEqual([8, 2, 1, null]);
     expect([waitingDays("Entrevista", { since: ago(30) }, NOW), waitingDays("Aplicado", undefined, NOW)]).toEqual([null, null]);
-    expect([null, 4, 5].map(isDue)).toEqual([false, false, true]);
+    expect([null, 6, 7].map(isDue)).toEqual([false, false, true]);
   });
   it("cambiar de fase borra el aviso de que ya escribiste", () => {
     const now = ago(0);
