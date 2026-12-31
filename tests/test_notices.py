@@ -50,11 +50,16 @@ def test_only_new_open_fitting_offers_best_first():
 
 def test_applications_are_reminded_once():
     jobs = [offer(n, status="Aplicado") for n in (1, 2, 3)] + [offer(4, status="Entrevista")]
-    applications = {"1": {"since": ago(days=6)}, "2": {"since": ago(days=9), "followed_at": ago(days=1)}, "3": {"since": ago(days=5, hours=2)}, "4": {"since": ago(days=9)}}
+    applications = {"1": {"since": ago(days=8)}, "2": {"since": ago(days=9), "followed_at": ago(days=1)}, "3": {"since": ago(days=7, hours=2)}, "4": {"since": ago(days=9)}}
     (count, _), sent = deliver(setup(applications=applications), jobs)
     assert count == 2 and "Dev 1" in sent[0][2] and "Dev 3" in sent[0][2]
     (count, _), sent = deliver(setup(applications=applications, runs=[{"finished_at": ago(hours=21), "stats": {"notified": 1}}]), jobs)
     assert count == 1 and "Dev 3" in sent[0][2] and "Dev 1" not in sent[0][2]
+
+
+def test_only_from_80_by_default():
+    (count, _), sent = deliver(setup({"telegram_chat": 7}), [offer(1, 79), offer(2, 80)])
+    assert count == 1 and "Dev 2" in sent[0][2]
 
 
 @pytest.mark.parametrize("hours, notified, expected", [(3, 2, 0), (3, 0, 1), (21, 2, 1)])
