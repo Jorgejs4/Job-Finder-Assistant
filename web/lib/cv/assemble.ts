@@ -1,6 +1,8 @@
 import { InvalidAiResponse, StudioError } from "./errors";
 import { localize, pruneLabels, translated } from "./translate";
-import type { AiCv, BaseCv, CvContent, ExtractedCv, Labels } from "./types";
+import { isRepo, type AiCv, type BaseCv, type CvContent, type ExtractedCv, type Labels } from "./types";
+
+const MAX_REPOS = 3;
 
 const norm = (value: string) => value.trim().toLocaleLowerCase("es");
 const clean = (values: string[]) => values.map((v) => v.trim()).filter(Boolean);
@@ -29,8 +31,10 @@ export function assembleCv(ai: AiCv, base: BaseCv, current?: CvContent, labels: 
   const missing = new Map(
     clean([...ai.skills, ...ai.missing_skills]).filter((s) => !owned.has(key(s))).map((s) => [norm(s), s]),
   );
-  const chosen = ai.projects.map((p) => p.id).filter((id) => from.projects.some((p) => p.id === id));
-  const omitted = from.projects.map((p) => p.id).filter((id) => !projects.has(id));
+  let repos = 0;
+  const chosen = ai.projects.map((p) => p.id).filter((id) => from.projects.some((p) => p.id === id) && (!isRepo({ id }) || ++repos <= MAX_REPOS));
+  // Los proyectos propios no se pierden si Gemini los olvida; un repositorio omitido es que no encaja.
+  const omitted = from.projects.filter((p) => !isRepo(p) && !projects.has(p.id)).map((p) => p.id);
   const projectOrder = current ? chosen : [...chosen, ...omitted];
 
   return {
@@ -44,7 +48,8 @@ export function assembleCv(ai: AiCv, base: BaseCv, current?: CvContent, labels: 
       skills: from.skills.map((s) => ({ ...s, items: [...s.items].sort((a, b) => order(a) - order(b)) })),
       projects: projectOrder.map((id) => {
         const original = from.projects.find((p) => p.id === id)!;
-        return { ...original, description: projects.get(id)?.description.trim() || original.description };
+        const why = isRepo(original) && projects.get(id)?.why?.trim().slice(0, 500);
+        return { ...original, description: projects.get(id)?.description.trim() || original.description, ...(why ? { why } : {}) };
       }),
     },
     missingSkills: [...missing.values()],
@@ -71,7 +76,7 @@ export function lockFixedFacts(edited: CvContent, original: BaseCv): CvContent {
     skills: edited.skills
       .map((s) => ({ category: translated(s.category, labels), items: s.items.flatMap((item) => owned.get(norm(item)) ?? []) }))
       .filter((s) => s.items.length),
-    projects: edited.projects.map((p) => ({ ...find(base.projects, p.id), description: p.description })),
+    projects: edited.projects.map((p) => ({ ...find(base.projects, p.id), description: p.description, ...(p.why ? { why: p.why } : {}) })),
     ...(Object.keys(labels).length ? { labels } : {}),
   };
 }

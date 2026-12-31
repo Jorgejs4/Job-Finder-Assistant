@@ -11,7 +11,10 @@ export const experienceSchema = z.object({
   bullets: z.array(text.max(1000)).max(20),
 });
 export const educationSchema = z.object({ id: required, degree: required.max(300), institution: text.max(300), year: text.max(100) });
-export const projectSchema = z.object({ id: required, name: required.max(200), description: text.max(2000) });
+/** `why`: por qué Gemini eligió un repositorio para esa oferta. No sale en el PDF. */
+export const projectSchema = z.object({ id: required, name: required.max(200), description: text.max(2000), why: text.max(500).optional() });
+/** Los proyectos importados de GitHub son opcionales: cada CV lleva solo los que encajan. */
+export const isRepo = (project: { id: string }) => project.id.startsWith("gh-");
 export const skillGroupSchema = z.object({ category: text.max(100), items: z.array(required.max(100)).max(60) });
 
 export const baseCvSchema = z.object({
@@ -30,7 +33,7 @@ export const letterSchema = z.object({ paragraphs: z.array(required.max(3000)).m
 export const aiCvSchema = z.object({
   summary: z.string(),
   experience: z.array(z.object({ id: z.string(), bullets: z.array(z.string()) })),
-  projects: z.array(z.object({ id: z.string(), description: z.string() })),
+  projects: z.array(z.object({ id: z.string(), description: z.string(), why: z.string().optional() })),
   skills: z.array(z.string()),
   missing_skills: z.array(z.string()),
 });
@@ -42,6 +45,7 @@ export const extractedCvSchema = z.object({
   skills: z.array(z.object({ category: z.string(), items: z.array(z.string()) })),
   projects: z.array(z.object({ name: z.string(), description: z.string() })),
 });
+export const repoTextsSchema = z.object({ repos: z.array(z.object({ name: z.string(), description: z.string() })) });
 export const languageSchema = z.enum(["es", "en"]);
 export const docKindSchema = z.enum(["cv", "cover_letter"]);
 

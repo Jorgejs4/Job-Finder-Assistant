@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Generate } from "./gemini";
 import { translatePrompt } from "./prompts";
-import type { BaseCv, CvContent, Labels } from "./types";
+import { isRepo, type BaseCv, type CvContent, type Labels } from "./types";
 
 export const translationSchema = z.object({ items: z.array(z.object({ id: z.string(), text: z.string() })) });
 
@@ -16,7 +16,7 @@ export const fixedTexts = (base: BaseCv): string[] => [
   ...base.experience.flatMap((e) => [e.role, e.period]),
   ...base.education.flatMap((e) => [e.degree, e.year]),
   ...base.skills.flatMap((s) => [s.category, ...s.items]),
-  ...base.projects.map((p) => p.name),
+  ...base.projects.filter((p) => !isRepo(p)).map((p) => p.name),
 ];
 
 const freeTexts = (cv: BaseCv): string[] =>

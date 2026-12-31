@@ -5,6 +5,7 @@ import type { BaseRow } from "../../lib/cv/repository";
 import type { BaseCv, Claim } from "../../lib/cv/types";
 import { TextArea, TextField } from "../fields";
 import Shell from "../shell";
+import GithubRepos from "./repos";
 
 type Loaded = { confirmed: BaseRow | null; draft: BaseRow | null; hasStoredCv: boolean };
 const EMPTY: BaseCv = { name: "", contact: "", summary: "", experience: [], education: [], skills: [], projects: [] };
@@ -128,7 +129,8 @@ export default function BaseCvEditor({ email }: { email: string }) {
         <section className="cv-panel"><h2>Proyectos</h2>{cv.projects.map((p) => <div className="cv-item" key={p.id}>
           <TextField label="Nombre" value={p.name} onChange={(name) => change("projects", p.id, { name })} /><TextArea label="Descripción" value={p.description} onChange={(description) => change("projects", p.id, { description })} />
           <button type="button" className="link-button" onClick={() => remove("projects", p.id)}>Quitar proyecto</button></div>)}
-          <button type="button" className="button secondary" onClick={() => edit({ projects: [...cv.projects, { id: newId(), name: "", description: "" }] })}>Añadir proyecto</button></section>
+          <button type="button" className="button secondary" onClick={() => edit({ projects: [...cv.projects, { id: newId(), name: "", description: "" }] })}>Añadir proyecto</button>
+          <GithubRepos initialUser="" full={cv.projects.length >= 30} onAdd={({ id, name, description }) => edit({ projects: [...cv.projects, { id, name, description }] })} /></section>
         <section className="cv-panel"><h2>Formación</h2>{cv.education.map((e) => <div className="cv-item" key={e.id}>
           <div className="field-row"><TextField label="Título" value={e.degree} onChange={(degree) => change("education", e.id, { degree })} /><TextField label="Centro" value={e.institution} onChange={(institution) => change("education", e.id, { institution })} /><TextField label="Año" value={e.year} onChange={(year) => change("education", e.id, { year })} /></div>
           <button type="button" className="link-button" onClick={() => remove("education", e.id)}>Quitar formación</button></div>)}
