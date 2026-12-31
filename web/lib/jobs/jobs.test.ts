@@ -22,10 +22,12 @@ describe("ofertas", () => {
     expect(toJob({ id: "d", salary_min: 21000, salary_max: 21000 })).toMatchObject({ salary: 21000, salaryMax: 0 });
     expect(toJob({ id: "b", score: null }).score).toBeNull();
   });
-  it("el sueldo por hora se lee por hora, no al año", () => {
+  it("el sueldo por hora se lee por hora y con su equivalente al año", () => {
     const paid = toJob({ id: "a", salary_min: 31200, salary_max: 62400, hourly: { min: 15, max: 30, currency: "€" } });
-    expect([payText(paid), payText(paid, true), paid.salary]).toEqual(["15–30 €/h", "15–30 €/h", 31200]);
-    expect([{ min: null, max: 55, currency: "€" }, { min: 9.5, max: 9.5, currency: "€" }, { min: 80, max: 110, currency: "$" }, null, "x", {}].map(hourlyText)).toEqual(["hasta 55 €/h", "9,50 €/h", "80–110 $/h", "", "", ""]);
+    const both = "15–30 €/h (≈ 31.200–62.400 €/año a jornada completa)";
+    expect([payText(paid), payText(paid, true), paid.salary]).toEqual([both, both, 31200]);
+    expect(toJob({ id: "b", shown_hourly: { min: 9, max: 9, currency: "€" } }).hourly).toBe("9 €/h (≈ 18.720 €/año a jornada completa)");
+    expect([{ min: null, max: 55, currency: "€" }, { min: 9.5, max: 9.5, currency: "$" }, null, "x", {}].map(hourlyText)).toEqual(["hasta 55 €/h (≈ hasta 114.400 €/año a jornada completa)", "9,50 $/h (≈ 19.760 $/año a jornada completa)", "", "", ""]);
     expect([payText(job({ salaryEstimated: true })), payText(job({ salaryMax: 36000 }), true), payText(job({ salary: 0 }))]).toEqual(["≈ 30.000 €", "30.000 € – 36.000 €", ""]);
   });
   it("la modalidad que dice el portal manda sobre la de la IA", () => {

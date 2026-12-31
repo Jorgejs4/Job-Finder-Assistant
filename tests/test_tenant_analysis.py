@@ -236,3 +236,9 @@ def test_a_low_score_is_hidden_unless_you_already_moved_it():
         return TenantWorker._shown(job, SETTINGS)
 
     assert shown(LOW_SCORE) and not shown(LOW_SCORE - 1) and shown(LOW_SCORE - 1, "Aplicado")
+
+
+def test_a_bare_name_does_not_ask_for_experience():
+    met = lambda text: proven([requirement("Python", text=text, needs="experiencia", shows="conocimiento")], "Python")[0]["met"]
+    assert met("Python")
+    assert not met("Experiencia con Python")
