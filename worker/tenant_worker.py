@@ -131,11 +131,17 @@ def job_years(job: Job) -> int | None:
 
 
 NOTHING = ("", "nada", "ninguna", "ninguno", "no falta nada")
-ANALYSIS_RULES = 2  # Se sube cuando cambia lo que se pide a la IA: las ofertas que ves se vuelven a analizar una vez.
+# Nivel que pide la oferta: los del CV que lo cumplen y qué falta con cualquier otro.
+LEVELS = {
+    "experiencia": ({"experiencia"}, "experiencia demostrada"),
+    "titulo": ({"titulo"}, "tener el título terminado"),
+    "estudios": ({"estudios", "titulo"}, "esos estudios"),
+}
+ANALYSIS_RULES = 3  # Se sube cuando cambia lo que se pide a la IA: las ofertas que ves se vuelven a analizar una vez.
 
 
 def proven(requirements: list[dict[str, Any]], cv_text: str) -> list[dict[str, Any]]:
-    """Requisitos de la oferta. Solo se da por cumplido lo que la IA demuestra entero con una frase que está en el CV."""
+    """Requisitos de la oferta. Solo se cumple si una frase que está en el CV lo cubre entero y con el nivel que se pide."""
     plain = lambda text: " ".join(re.findall(r"[^\W_]+", text.casefold()))
     cv = f" {plain(cv_text)} "
 
@@ -155,9 +161,12 @@ def proven(requirements: list[dict[str, Any]], cv_text: str) -> list[dict[str, A
         real = quoted(evidence)
         if not real or plain(missing) in NOTHING:
             missing = ""
+        enough, lack = LEVELS.get(item["needs"], (None, ""))
+        if real and not missing and enough and item["shows"] not in enough:
+            missing = lack
         if text:
             checked.setdefault(plain(text), {
-                "text": text, "essential": bool(item["essential"]), "met": bool(item["met"]) and real and not missing,
+                "text": text, "essential": bool(item["essential"]), "met": real and not missing,
                 "evidence": evidence if real else "", "missing": missing,
             })
     return list(checked.values())

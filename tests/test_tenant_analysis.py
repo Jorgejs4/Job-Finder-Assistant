@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from utils.gemini_client import OfferAnalysis
+from utils.gemini_client import OfferAnalysis, Requirement
 from utils.tenant_repository import Job
 from utils.workflow_config import WorkflowConfig
 from worker.tenant_worker import TenantWorker, _hash, ANALYSIS_RULES, analyze_job, proven
@@ -81,8 +81,8 @@ CV = """Prácticas en Acme (2025 - 2026)
 Inglés B2"""
 
 
-def requirement(evidence, met=True, text="Python", essential=True, missing=""):
-    return {"text": text, "essential": essential, "met": met, "evidence": evidence, "missing": missing}
+def requirement(evidence, text="Python", essential=True, missing="", needs="otro", shows="otro"):
+    return Requirement(text=text, essential=essential, needs=needs, evidence=evidence, shows=shows, missing=missing).model_dump()
 
 
 def test_a_requirement_is_met_only_with_words_from_the_cv():
@@ -95,7 +95,6 @@ def test_a_requirement_is_met_only_with_words_from_the_cv():
     }
     assert {evidence: proven([requirement(evidence)], CV)[0]["met"] for evidence in cases} == cases
     assert proven([requirement("Inglés C1")], CV)[0]["evidence"] == ""
-    assert not proven([requirement("Inglés B2", met=False)], CV)[0]["met"]
 
 
 def test_a_requirement_with_a_missing_part_is_not_met():
@@ -104,6 +103,19 @@ def test_a_requirement_with_a_missing_part_is_not_met():
     assert proven([requirement("Inglés B2", missing="Nada.")], CV)[0]["met"]
     invented = proven([requirement("Inglés C1", missing="nivel C2")], CV)[0]  # Sin frase real no se enseña nada.
     assert (invented["met"], invented["evidence"], invented["missing"]) == (False, "", "")
+
+
+def test_a_requirement_needs_the_level_the_offer_asks_for():
+    def missing(needs, shows, part=""):
+        item = proven([requirement("Inglés B2", needs=needs, shows=shows, missing=part)], CV)[0]
+        assert item["met"] == (not item["missing"])
+        return item["missing"]
+
+    levels = ["conocimiento", "experiencia", "estudios", "titulo", "otro"]
+    accepted = {needs: [shows for shows in levels if not missing(needs, shows)] for needs in levels}
+    assert accepted == {"conocimiento": levels, "experiencia": ["experiencia"], "estudios": ["estudios", "titulo"], "titulo": ["titulo"], "otro": levels}
+    assert missing("titulo", "estudios") == "tener el título terminado"
+    assert missing("experiencia", "conocimiento", "Docker") == "Docker"  # Lo concreto dice más que el nivel.
 
 
 def test_requirements_are_not_repeated_or_empty():
