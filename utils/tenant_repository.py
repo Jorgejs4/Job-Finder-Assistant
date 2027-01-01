@@ -34,7 +34,7 @@ class UserProfile(_Record):
     preferences: dict[str, Any] = Field(default_factory=dict)
 
 
-WEB_KEYS = ("interview_prep", "form_answers")  # Partes del análisis que escribe la web, no la búsqueda.
+WEB_KEYS = ("interview_prep", "form_answers", "company_research")  # Partes del análisis que escribe la web, no la búsqueda.
 
 
 class Job(_Record):
