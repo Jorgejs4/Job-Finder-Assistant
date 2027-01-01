@@ -12,6 +12,7 @@ const STEP = 50;
 
 export default function Offers({ view, jobs, range, loading, checking, onOpen, applications, update, onInternships, search = "" }: Props) {
   const [filters, setFilters] = useState<Filters>({ ...NO_FILTERS, search, sort: view === "active" ? "score" : "recent" });
+  const [showFilters, setShowFilters] = useState(false); // En móvil los filtros van plegados para que se vean las ofertas.
   const [limit, setLimit] = useState(STEP), [selectedId, setSelectedId] = useState<string | null>(null);
   const list = useRef<HTMLUListElement>(null), more = useRef<HTMLButtonElement>(null);
   const deferred = useDeferredValue(filters);
@@ -33,6 +34,7 @@ export default function Offers({ view, jobs, range, loading, checking, onOpen, a
   const filtered = Object.keys(NO_FILTERS).some((key) => key !== "sort" && key !== "low" && filters[key as keyof Filters] !== NO_FILTERS[key as keyof Filters]);
 
   useEffect(() => onOpen(selectedId), [selectedId, onOpen]);
+  useEffect(() => { if (selectedId) window.scrollTo(0, 0); }, [selectedId]); // En móvil se desplaza la página: la oferta se lee desde arriba.
 
   useEffect(() => {
     if (!more.current) return;
@@ -62,9 +64,10 @@ export default function Offers({ view, jobs, range, loading, checking, onOpen, a
   }
 
   return <div className={selected ? "offers has-selection" : "offers"}>
-    <div className="filters" role="search">
+    <div className="filters" role="search" data-open={showFilters || undefined}>
       <input type="search" aria-label="Buscar" placeholder="Puesto, empresa, ciudad o tecnología" value={filters.search} onChange={(e) => set({ search: e.target.value })} />
-      <Choice label="Modalidad" value={filters.mode} onChange={(mode) => set({ mode })} options={[["", "Cualquier modalidad"], ...modes.map(({ name, count }): Option => [name, `${name} (${count})`])]} />
+      <button className="button secondary filters-toggle" aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}>{showFilters ? "Ocultar filtros" : filtered ? "Filtros (hay puestos)" : "Filtros"}</button>
+      <Choice label="Modalidad" value={filters.mode} onChange={(mode) => set({ mode })} options={[["", "Toda modalidad"], ...modes.map(({ name, count }): Option => [name, `${name} (${count})`])]} />
       <Choice label="Fuente" value={filters.source} onChange={(source) => set({ source })} options={[["", "Todas las fuentes"], ...sources.map(({ name, count }): Option => [name, `${name} (${count})`])]} />
       {view !== "unanalyzed" && <Choice label="Encaje mínimo" value={String(filters.minScore)} onChange={(value) => set({ minScore: Number(value) })} options={[["0", "Cualquier encaje"], ...[50, 70, 85].map((n): Option => [String(n), `Encaje desde ${n} %`])]} />}
       <Choice label="Salario mínimo" value={String(filters.minSalary)} onChange={(value) => set({ minSalary: Number(value) })} options={[["0", "Cualquier salario"], ...[20, 25, 30, 40, 50, 60].map((n): Option => [String(n * 1000), `Desde ${n}.000 €`])]} />

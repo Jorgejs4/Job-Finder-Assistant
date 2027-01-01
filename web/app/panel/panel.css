@@ -1,7 +1,8 @@
 /* Panel de ofertas: lista a la izquierda, lectura a la derecha. */
-.content:has(.offers){max-width:1500px;padding:28px 32px;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+.content:has(.offers){max-width:1500px;padding:28px 32px;height:100vh;display:flex;flex-direction:column;overflow-y:auto}
 .content{margin:0 auto}
-.offers{flex:1;min-height:0;display:flex;flex-direction:column}
+/* Si arriba hay avisos o la ventana es baja, la página se desplaza en vez de aplastar la lista. */
+.offers{flex:1 0 560px;min-height:0;display:flex;flex-direction:column}
 .filters{display:flex;flex-wrap:wrap;gap:8px}
 .filters input[type=search]{flex:1 1 200px;border:1px solid var(--line-field);border-radius:9px;padding:10px 14px;background:var(--surface)}
 :is(.filters,.list-head,.actions,.ticket) select{border:1px solid var(--line-field);border-radius:9px;padding:9px 10px;background:var(--surface);color:var(--text-body);font-size:14px;max-width:100%}
@@ -69,14 +70,17 @@ article .muted a{color:var(--accent)}
 .settings-form,.tasks{max-width:820px}.settings-form h2:not(:first-child){margin-top:26px}.settings-form .field small{display:block;color:var(--text-muted);font-size:12px;margin-top:5px}.settings-form details{margin:14px 0 20px}.settings-form summary{margin-bottom:14px}
 .check{display:flex;gap:9px;align-items:center;margin-bottom:14px}.check input{width:18px;height:18px;accent-color:var(--accent)}
 @media(max-width:1000px){.split{grid-template-columns:1fr}.offer-list{border-right:0}.detail{display:none}.has-selection .detail{display:block}.has-selection :is(.offer-list),.has-selection>:is(.filters,.list-head){display:none}.detail .back{display:block;margin-bottom:12px}}
-@media(max-width:750px){.content:has(.offers){height:100dvh}.offer{padding:12px;gap:10px}.filters select{flex:1 1 45%}.filters input[type=search]{flex-basis:100%}.detail>article{padding:18px 16px 40px}.chart-pair{grid-template-columns:1fr}.bars li{grid-template-columns:90px 1fr auto;gap:10px}.next-run,.tasks>div{flex-direction:column;align-items:flex-start}.sidebar{flex:none}.content{min-width:0}}
-/* Móvil: el menú pasa arriba y se desliza en horizontal. */
+@media(max-width:750px){.offer{padding:12px;gap:10px}.filters select{flex:1 1 45%}.filters input[type=search]{flex-basis:100%}.detail>article{padding:18px 16px 40px}.chart-pair{grid-template-columns:1fr}.bars li{grid-template-columns:90px 1fr auto;gap:10px}.next-run,.tasks>div{flex-direction:column;align-items:flex-start}.sidebar{flex:none}.content{min-width:0}}
+.menu-button,.filters-toggle{display:none}
+/* Móvil: el menú pasa arriba, plegado, y se desplaza la página entera, sin alturas fijas. */
 @media(max-width:750px){
-.app-shell{flex-direction:column}.sidebar{width:100%;padding:8px 10px;flex-direction:row;align-items:center;gap:8px;position:sticky;top:0;z-index:5}
-.userbox .avatar{display:none}.sidebar .logo{padding:0 2px}.sidebar nav{display:flex;gap:4px;overflow-x:auto;flex:1;scrollbar-width:none}.sidebar .nav{flex:none;font-size:14px;padding:10px 12px;white-space:nowrap}
-.sidebar .userbox{margin:0;border:0;padding:0;display:flex;gap:0}.sidebar .userbox button{display:block}.sidebar .userbox .theme-toggle{font-size:18px;line-height:1}.theme-name{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.content{padding:20px 14px}.content:has(.offers){height:calc(100dvh - 58px);padding:16px 14px}.topbar{margin-bottom:14px;flex-direction:row;align-items:center}.topbar h1{font-size:25px}
-.filters{display:grid;grid-template-columns:1fr 1fr}.filters input[type=search],.years{grid-column:1/-1}.filters select{min-width:0}
+.app-shell{flex-direction:column}.sidebar{width:100%;padding:8px 10px;flex-direction:row;align-items:center;gap:8px;position:sticky;top:0;z-index:5;flex-wrap:wrap;max-height:100dvh;overflow-y:auto}
+.userbox .avatar{display:none}.sidebar .logo{padding:0 2px;min-height:44px}.sidebar .logo span{display:inline}
+.sidebar .menu-button{display:block;margin-left:auto;width:44px;height:44px;border-radius:9px;background:transparent;color:#fff;font-size:24px;line-height:1}
+.sidebar nav,.sidebar .userbox{display:none}.sidebar[data-open] nav{display:grid;gap:2px;flex:1 1 100%}.sidebar .nav{font-size:16px;padding:12px 14px;text-align:left}
+.sidebar[data-open] .userbox{margin:0;padding:8px 0 0;display:flex;flex:1 1 100%;justify-content:space-between}.sidebar .userbox>div{display:none}.sidebar .userbox button{display:block;min-height:44px;font-size:14px}
+.content{padding:20px 14px}.content:has(.offers){height:auto;overflow:visible;padding:16px 14px}.offers,.split{flex:none}.offer-list,.detail{overflow:visible}.offer{scroll-margin-top:70px}.topbar{margin-bottom:14px;flex-direction:row;align-items:center}.topbar h1{font-size:25px}
+.filters{display:grid;grid-template-columns:1fr 1fr}.filters .filters-toggle{display:block;grid-column:1/-1}.filters:not([data-open]) :is(select,.years){display:none}.filters input[type=search],.years{grid-column:1/-1}.filters select{min-width:0}
 .years-slider{flex-wrap:wrap;gap:0}.years-slider>span{width:100%;padding-top:10px}.range{flex-basis:100%}
 .list-head{gap:6px 12px}.offer{grid-template-columns:36px 1fr auto}.detail-head h2{font-size:20px}.has-selection .topbar,.content:has(.has-selection) .run-progress{display:none}
 }
