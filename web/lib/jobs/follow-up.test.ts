@@ -14,8 +14,8 @@ describe("recordatorios de candidaturas", () => {
   it("cambiar de fase borra el aviso de que ya escribiste", () => {
     const now = ago(0);
     expect(applicationEntry({ followed: true }, now)).toEqual({ followed_at: now });
-    expect(applicationEntry({ status: "Entrevista" }, now)).toEqual({ since: now, followed_at: null });
-    expect(applicationEntry({ status: "Nuevo", followed: true }, now)).toEqual({ since: null, followed_at: null });
+    expect(applicationEntry({ status: "Entrevista" }, now)).toEqual({ since: now, followed_at: null, applied_at: now });
+    expect(applicationEntry({ status: "Nuevo", followed: true }, now)).toEqual({ since: null, followed_at: null, applied_at: null });
     expect(applicationEntry({ interview_at: null }, now)).toEqual({ interview_at: null });
     expect(applicationEntry({}, now)).toEqual({});
   });

@@ -1,5 +1,8 @@
 import type { Status } from "./types";
 
+/** Fases a las que solo se llega habiendo enviado la solicitud. */
+export const isSent = (status: Status) => status === "Aplicado" || status === "Entrevista" || status === "Oferta";
+
 type Change = { status?: Status; interview_at?: string | null; followed?: true };
 
 /** Lo que se anota en una candidatura al cambiarla. Una fase nueva empieza a contar de cero. */
@@ -7,6 +10,8 @@ export function applicationEntry({ status, interview_at, followed }: Change, now
   return {
     ...(followed && { followed_at: now }),
     ...(status !== undefined && { since: status === "Nuevo" ? null : now, followed_at: null }),
+    // Si se envió: «Rechazado» solo lo conserva, y volver atrás lo borra.
+    ...(status !== undefined && status !== "Rechazado" && { applied_at: isSent(status) ? now : null }),
     ...(interview_at !== undefined && { interview_at }),
   };
 }

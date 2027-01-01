@@ -1,4 +1,7 @@
-import { applicationEntry } from "../../../../lib/jobs/follow-up";
+import { after } from "next/server";
+import { serverGenerate } from "../../../../lib/cv/gemini";
+import { applicationEntry, isSent } from "../../../../lib/jobs/follow-up";
+import { saveRole } from "../../../../lib/jobs/responses";
 import { archivedBy, isDiscard } from "../../../../lib/jobs/discards";
 import { isStatus, type Status } from "../../../../lib/jobs/types";
 import { mergePreferences } from "../../../../lib/preferences";
@@ -45,5 +48,7 @@ export const PATCH = (request: Request, { params }: Context) => userRoute(async 
   const entry = applicationEntry({ status: updates.status as Status | undefined, interview_at: interview as string | null | undefined, followed });
   const profile = must(await db.from("user_profiles").select("preferences").eq("id", userId).single(), "No se pudo guardar la fecha.") as { preferences: unknown };
   must(await db.from("user_profiles").update({ preferences: mergePreferences(profile.preferences, { applications: { [id]: entry } }) }).eq("id", userId).select("id"), "No se pudo guardar la fecha.");
+  // Después de responder: si Gemini tarda o falla, el cambio ya está guardado.
+  if (updates.status && isSent(updates.status as Status)) after(() => saveRole(db, userId, id, serverGenerate));
   return { ok: true, application: entry };
 });
