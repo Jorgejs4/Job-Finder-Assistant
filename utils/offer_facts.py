@@ -150,19 +150,62 @@ def stated_years(text: str | None) -> int | None:
 
 
 _YEARS = r"(?:años?|years?|yrs?|anos|ans|jahre)\b"
-_ANY_YEARS = re.compile(
-    rf"(?:\d|\b(?:uno?|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|one|two|three|four|five|six|seven|eight|nine|ten))"
-    rf"\s*\+?\)?[\s-]*{_YEARS}|\b(?:experiencia|experience)\b[^\n\d]{{0,25}}\d|\b(?:senior|sr)\b", re.IGNORECASE)
-_RANGE = re.compile(rf"(\d{{1,2}})\s*(?:{_YEARS})?\s*(?:-|–|—|\ba\b|\bto\b|\by\b|\band\b|\bo\b|\bor\b)\s*(\d{{1,2}})\s*\+?\s*{_YEARS}", re.IGNORECASE)
+_WORDS = {
+    word: number for number, words in enumerate((
+        "un uno una one", "dos two", "tres three", "cuatro four", "cinco five", "seis six", "siete seven", "ocho eight", "nueve nine", "diez ten",
+    ), 1) for word in words.split()
+}
+# «twenty-five-year-old company» no dice cinco; «Experience3-30 years», con el espacio perdido, sí dice tres.
+_NUMBER_OF_YEARS = rf"((?<![\d.,])\d{{1,2}}|(?<![\w-])(?:{'|'.join(_WORDS)}))"
+# Admite una palabra en medio: «5 o más años», «5 relevant years».
+_FIGURE = re.compile(rf"{_NUMBER_OF_YEARS}\s*\+?\)?(?:\s+(?:o\s+más|or\s+more|[^\W\d_]+))?[\s-]*{_YEARS}", re.IGNORECASE)
+_AFTER_EXPERIENCE = re.compile(r"\b(?:experiencia|experience)\b[^\n\d]{0,25}(\d{1,2})(?!\d)", re.IGNORECASE)
+_SENIOR_TITLE = re.compile(r"\b(?:senior|sénior|sr)\b", re.IGNORECASE)
+_RANGE = re.compile(rf"{_NUMBER_OF_YEARS}\s*(?:{_YEARS})?\s*(?:-|–|—|\ba\b|\bto\b|\by\b|\band\b|\bo\b|\bor\b)\s*(\d{{1,2}}|{'|'.join(_WORDS)})\s*\+?\s*{_YEARS}", re.IGNORECASE)
+
+
+def _number(value: str) -> int:
+    return _WORDS.get(value.lower()) or int(value)
+
+
+def _ranges(text: str) -> list[tuple[int, int]]:
+    return [(_number(low), _number(high)) for low, high in _RANGE.findall(text)]
+
+
+def _figures(text: str) -> set[int]:
+    """Las cifras de años que da el texto."""
+    found = [match.group(1) for pattern in (_FIGURE, _AFTER_EXPERIENCE) for match in pattern.finditer(text)]
+    return {_number(value) for value in found} | {number for pair in _ranges(text) for number in pair}
 
 
 def checked_years(text: str, years: int | None) -> int | None:
-    """Los años que deduce la IA: ninguno si la oferta no da cifra ni pide «senior», y el mínimo si da una horquilla."""
+    """Los años que deduce la IA, solo si el texto (título en la primera línea) da esa cifra; 5 vale por «senior» en el título.
+
+    De una horquilla vale el mínimo.
+    """
     if not years:
         return years  # 0 es «junior» o «sin experiencia».
-    if not _ANY_YEARS.search(text):
-        return None
-    return next((int(low) for low, high in _RANGE.findall(text) if int(low) < years <= int(high)), years)
+    low = next((low for low, high in _ranges(text) if low < years <= high), None)
+    if low is not None:
+        return low
+    return years if years in _figures(text) or (years == 5 and _SENIOR_TITLE.search(text.split("\n", 1)[0])) else None
+
+
+def checked_requirements(text: str, requirements: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Fuera los requisitos con unos años cuya cifra no sale en la oferta («al menos 2 de ellos» vale)."""
+    given = {_number(value) for value in re.findall(rf"(?<![\w.,-])(\d{{1,2}}|{'|'.join(_WORDS)})(?![\w-])", text, re.IGNORECASE)} | _figures(text)
+    return [item for item in requirements if all(_number(n) in given for n in _FIGURE.findall(str(item.get("text") or "")))]
+
+
+def stated_amount(text: str, salary: int) -> bool:
+    """Si el sueldo que la IA da por cierto sale de alguna cifra en euros del texto (al año, al mes o por hora)."""
+    if re.search(r"\$|£|\b(?:USD|GBP|CAD|CHF)\b", text):
+        return False  # shortcut: con otra moneda no se comprueba el cambio; se marca como estimado.
+    for number, thousands in re.findall(r"(\d{1,3}(?:[.,]\d{3})+|\d+)\s?([kK]\b)?", text):
+        value = int(number.replace(".", "").replace(",", "")) * (1000 if thousands else 1)
+        if any(abs(value * factor - salary) <= salary * 0.15 for factor in (1, 12, 14, 2080)):
+            return True
+    return False
 
 
 def stated_salary(text: str | None) -> tuple[int, int] | None:
@@ -181,14 +224,19 @@ def with_facts(job: Any, analysis: dict[str, Any]) -> dict[str, Any]:
     mode = stated_mode(job.location, job.title, job.source, getattr(job, "is_remote", None))
     if mode:
         facts["work_mode"] = mode
+    text = f"{job.title}\n{job.description or ''}"
+    if analysis.get("requirements"):
+        facts["requirements"] = checked_requirements(text, analysis["requirements"])
     years = stated_years(job.description)
     if years is not None:
         facts["required_experience"] = years
     elif analysis.get("required_experience"):
-        facts["required_experience"] = checked_years(f"{job.title}\n{job.description or ''}", analysis["required_experience"])
+        facts["required_experience"] = checked_years(text, analysis["required_experience"])
     low, high = getattr(job, "salary_min", None), getattr(job, "salary_max", None)
     if low:
         facts.update(estimated_salary=round((low + max(high or low, low)) / 2), salary_is_estimate=False)
+    elif analysis.get("salary_is_estimate") is False and not stated_amount(text, analysis.get("estimated_salary") or 0):
+        facts["salary_is_estimate"] = True
     pay = hourly_pay(job)
     if pay:
         facts["hourly_pay"] = pay
