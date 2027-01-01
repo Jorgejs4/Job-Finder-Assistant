@@ -20,6 +20,7 @@ async function fake(page,{n=600}={}){
     if(p==='/api/jobs'){const j={...jobs[0],id:id(9999),title:body.title};jobs.push(j);return ok({id:j.id});}
     if(p==='/api/panel') return m==='GET'?ok({workflow:cfg,applications:apps,internships:true,schedule:{next_run_at:iso(-1),enabled:true},runs:[{id:'r1',status:'completed',started_at:iso(1),finished_at:iso(0.98),stats:{found:300,new:12,analyzed:12},errors:[]},{id:'r2',status:'failed',started_at:iso(2),finished_at:iso(1.99),stats:null,errors:['Gemini sin cuota']}],skills:['Python','SQL']}):ok({ok:true});
     if(p==='/api/workflows'){ if(m==='POST'){run={id:'r9',status:'queued',started_at:new Date().toISOString(),finished_at:null,stats:null,errors:null};return ok({run});} return ok({run,schedule:{next_run_at:iso(-1),enabled:true}});}
+    if(p==='/api/replies') return ok({statuses:Object.fromEntries(body.mails.map(m=>[m.id,'Entrevista']))});
     if(p==='/api/jobs/check') return ok({states:{},checkedAt:iso(0)});
     if(p==='/api/jobs/refilter') return ok({archived:3,restored:1,reasons:[{name:'Fuera de tus ubicaciones',count:3}]});
     if(p==='/api/telegram'){ if(m==='POST'){ if(body.action==='connect')tg.connected=true; if(body.action==='disconnect')tg.connected=false; if(body.action==='min_score')tg.min_score=body.value;} return ok(tg);}
@@ -30,7 +31,7 @@ async function fake(page,{n=600}={}){
     if(x=p.match(/^\/api\/jobs\/([^/]+)\/interview$/)) return ok({interview:{technical_questions:[{question:'¿Qué es REST?',answer:'Un estilo.'}],behavioral_questions:[],key_topics:['APIs'],preparation_tips:['Repasa']}});
     if(x=p.match(/^\/api\/jobs\/([^/]+)\/summary$/)) return ok({summary:'Desarrollarás APIs en el equipo de plataforma. Híbrido en Sevilla, 30.000 €.\nBuscan: alguien con Python, SQL y ganas de aprender.'});
     if(x=p.match(/^\/api\/jobs\/([^/]+)\/company$/)) return ok({research:{name:'Acme',about:'Hace software.',news:[{title:'Acme crece',link:'https://example.com',source:'Diario',date:iso(3)}]}});
-    if(x=p.match(/^\/api\/jobs\/([^/]+)$/)){ const j=jobs.find(j=>j.id===x[1]); if(!j) return ok({error:'Esta oferta ya no existe.'},404); if(m==='PATCH'){ if(body.status){j.status=body.status; apps[j.id]={...apps[j.id],since:iso(0)};} if(body.archived!==undefined)j.archived=body.archived; if(body.followed)apps[j.id]={...apps[j.id],followed_at:iso(0)}; return ok({ok:true,application:apps[j.id]});} return ok({job:{status:j.status,description:desc,canonical_url:'https://example.com/oferta',advice:'Destaca Python.',experience:2,affinity:70,requirements:[{text:'Python',essential:true,met:true,evidence:'APIs en Python'},{text:'Kubernetes',essential:true,met:false}]},hasDocuments:false});}
+    if(x=p.match(/^\/api\/jobs\/([^/]+)$/)){ const j=jobs.find(j=>j.id===x[1]); if(!j) return ok({error:'Esta oferta ya no existe.'},404); if(m==='PATCH'){ if(body.status){j.status=body.status; apps[j.id]={...apps[j.id],since:iso(0)};} if(body.archived!==undefined)j.archived=body.archived; if(body.interview_at!==undefined)apps[j.id]={...apps[j.id],interview_at:body.interview_at}; if(body.followed)apps[j.id]={...apps[j.id],followed_at:iso(0)}; return ok({ok:true,application:apps[j.id]});} return ok({job:{status:j.status,description:desc,canonical_url:'https://example.com/oferta',advice:'Destaca Python.',experience:2,affinity:70,requirements:[{text:'Python',essential:true,met:true,evidence:'APIs en Python'},{text:'Kubernetes',essential:true,met:false}]},hasDocuments:false});}
     if(p.startsWith('/api/documents/')) return route.fulfill({status:200,headers:{'content-type':'application/pdf','content-disposition':'attachment; filename="cv.pdf"'},body:'%PDF-1.4'});
     if(p==='/api/base-cv/github') return ok({username:'demo',repos:[{id:'gh-1',name:'repo',url:'https://github.com/x/repo',description:'Un repo'}],tech:[{name:'TypeScript',repos:['repo']}]});
     if(p.startsWith('/api/base-cv')) return ok(m==='GET'?{confirmed:{content:base,photo_path:null},draft:null,hasStoredCv:true}:{warnings:[]});
@@ -43,7 +44,9 @@ async function open(browser,vp,opts={}){
   const ctx=await browser.newContext({...vp,locale:'es-ES',acceptDownloads:true,permissions:['clipboard-write','clipboard-read']}); await ctx.addCookies([cookie]);
   const page=await ctx.newPage(), errors=[];
   page.on('console',m=>m.type()==='error'&&errors.push(m.text().slice(0,200))); page.on('pageerror',e=>errors.push('PAGE '+e.message.slice(0,200)));
-  await page.route('https://accounts.google.com/**',r=>r.fulfill({contentType:'text/javascript',body:''}));
+  // Google y Gmail falsos: un correo de Acme que convoca a entrevista.
+  await page.route('https://accounts.google.com/**',r=>r.fulfill({contentType:'text/javascript',body:'window.google={accounts:{id:{initialize(){},renderButton(){},prompt(){}},oauth2:{initTokenClient:o=>({requestAccessToken:()=>o.callback({access_token:"t"})}),hasGrantedAllScopes:()=>true}}}'}));
+  await page.route('https://gmail.googleapis.com/**',r=>r.fulfill({contentType:'application/json',body:JSON.stringify(/messages\/m1/.test(r.request().url())?{internalDate:String(now),payload:{mimeType:'text/plain',body:{data:Buffer.from('Hola, en Acme queremos entrevistarte.').toString('base64url')},headers:[{name:'From',value:'Acme <rrhh@acme.es>'},{name:'Subject',value:'Entrevista en Acme'}]}}:{messages:[{id:'m1'}]})}));
   const f=await fake(page,opts); return {ctx,page,errors,...f};
 }
 const VPS={movil:{viewport:{width:360,height:740},isMobile:true,hasTouch:true,deviceScaleFactor:2},pc:{viewport:{width:1440,height:900}}};

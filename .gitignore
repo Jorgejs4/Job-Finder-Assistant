@@ -56,3 +56,5 @@ web/*.tsbuildinfo
 
 # Secretos locales del antiguo panel
 .streamlit/
+web/coverage/
+coverage.xml

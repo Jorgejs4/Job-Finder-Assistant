@@ -77,3 +77,7 @@ Al dar el permiso, Google avisa de que no ha verificado la app. Para uso persona
 ## Vistas previas en Vercel
 
 Con el repositorio privado y el plan Hobby, Vercel solo publica commits firmados por la cuenta dueña del proyecto (`Jorgejs4`). Si una vista previa sale como `Blocked`, revisa la firma de este repositorio con `git config user.name` y `git config user.email`: el correo debe pertenecer a esa cuenta de GitHub.
+
+## Pruebas
+
+CI exige que al menos el 80 % de las líneas nuevas o cambiadas pasen por alguna prueba (`diff-cover`): buscador con `pytest`, web con `vitest`. Las pantallas (`.tsx`) las prueba `npm run qa`: si añades un botón, añade su clic en `qa/click.js`.
