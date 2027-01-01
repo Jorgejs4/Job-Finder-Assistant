@@ -12,7 +12,10 @@ for(const [name,vp] of Object.entries(VPS)){ const {page:p,errors,log}=await ope
   const opened=()=>p.locator('article h3',{hasText:/Resumen de la oferta|Descripción/}).first().waitFor();
   const tab=async t=>{if(mobile)await btn('Menú').click(); await p.locator('nav').getByText(t,{exact:true}).click(); await p.locator('h1',{hasText:t}).waitFor();};
   const dl=async f=>{const [d]=await Promise.all([p.waitForEvent('download'),f()]);return d.suggestedFilename()};
-  const count=async()=>+(await p.locator('.list-head > span').first().innerText()).replace(/\D/g,'');
+  const total=async()=>+(await p.locator('.list-head > span').first().innerText()).replace(/\D/g,'');
+  // La lista se actualiza un poco después del clic: sin esperar, en una máquina lenta se compara con el número viejo.
+  const count=async()=>{let a=-1,b=await total();while(a!==b){await p.waitForTimeout(200);a=b;b=await total()}return b};
+  const becomes=async ok=>{for(let i=0;i<30;i++){if(ok(await total()))return true;await p.waitForTimeout(100)}return false};
 
   await go('/');
   for(const t of ['Solicitar hoy','Candidaturas','Sin analizar','Archivadas','Estadísticas','Qué aprender','Búsquedas','Configuración','Mis ofertas']) await T('menú '+t,()=>tab(t));
@@ -21,11 +24,11 @@ for(const [name,vp] of Object.entries(VPS)){ const {page:p,errors,log}=await ope
   await T('pegar oferta abre',async()=>{await btn('Pegar oferta').click();await see('Pegar una oferta');await btn('Cancelar').click();if(await p.getByRole('form',{name:'Pegar una oferta'}).count())throw Error('no cierra')});
   await T('buscar ahora',async()=>{await btn('Buscar ahora').click();await btn('Buscando…').waitFor()});
   await go('/');
-  await T('búsqueda texto',async()=>{const a=await count();await p.getByRole('searchbox').fill('analista');await p.waitForTimeout(100);if(!(await count()<a))throw Error('no filtra')});
+  await T('búsqueda texto',async()=>{const a=await count();await p.getByRole('searchbox').fill('analista');if(!await becomes(n=>n<a))throw Error('no filtra')});
   await T('quitar filtros',async()=>{await btn('Quitar filtros').click();});
-  await T('abrir filtros y modalidad',async()=>{if(mobile)await btn('Filtros').click();const a=await count();await p.getByLabel('Modalidad').selectOption('Remoto');await p.waitForTimeout(100);if(!(await count()<a))throw Error('no filtra');await p.getByLabel('Fuente').selectOption({index:1});await p.getByLabel('Encaje mínimo').selectOption('70');await p.getByLabel('Salario mínimo').selectOption('30000');await p.getByLabel('Estado',{exact:true}).selectOption('Aplicado');await btn('Quitar filtros').click();});
-  await T('encaje bajo',async()=>{const a=await count();await btn(/Ver también las de encaje/).click();await p.waitForTimeout(100);if(!(await count()>a))throw Error('no suma');await btn(/Ocultar las de encaje/).click()});
-  await T('prácticas',async()=>{const a=await count();await btn(/Ocultar prácticas/).click();await p.waitForTimeout(100);if(!(await count()<a))throw Error('no resta');await btn(/Ver también prácticas/).click()});
+  await T('abrir filtros y modalidad',async()=>{if(mobile)await btn('Filtros').click();const a=await count();await p.getByLabel('Modalidad').selectOption('Remoto');if(!await becomes(n=>n<a))throw Error('no filtra');await p.getByLabel('Fuente').selectOption({index:1});await p.getByLabel('Encaje mínimo').selectOption('70');await p.getByLabel('Salario mínimo').selectOption('30000');await p.getByLabel('Estado',{exact:true}).selectOption('Aplicado');await btn('Quitar filtros').click();});
+  await T('encaje bajo',async()=>{const a=await count();await btn(/Ver también las de encaje/).click();if(!await becomes(n=>n>a))throw Error('no suma');await btn(/Ocultar las de encaje/).click()});
+  await T('prácticas',async()=>{const a=await count();await btn(/Ocultar prácticas/).click();if(!await becomes(n=>n<a))throw Error('no resta');await btn(/Ver también prácticas/).click()});
   await T('ordenar',async()=>{await p.getByLabel('Ordenar').selectOption('salary');await p.getByLabel('Ordenar').selectOption('recent');await p.getByLabel('Ordenar').selectOption('score')});
   await T('csv',async()=>{await dl(()=>btn('Descargar CSV').click())});
   await T('mostrar más',async()=>{const a=await p.locator('.offer').count();await p.locator('.offer').last().scrollIntoViewIfNeeded();await p.waitForTimeout(700);if(!(await p.locator('.offer').count()>a))throw Error('no carga más')});
