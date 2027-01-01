@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, json } from "../lib/api";
 import Board from "./panel/board";
 import { plural, usePanel, type Run } from "./panel/data";
@@ -22,11 +22,15 @@ export default function Dashboard({ email, initialTab }: { email: string; initia
   const [search, setSearch] = useState(""), [pasting, setPasting] = useState(false);
   const { jobs, setInternships, panel, setPanel, active, addRun, finished, loading, checking, setOpened, range, error, setError, reload, update } = usePanel();
 
+  // La respuesta sale arriba: tras pulsar un botón de más abajo hay que llevarla a la vista.
+  const feedback = useRef<HTMLDivElement>(null), [answered, setAnswered] = useState(0);
+  useEffect(() => { if (answered) feedback.current?.scrollIntoView({ block: "nearest" }); }, [answered]);
+
   function open(next: Tab, words = "") { setTab(next); setSearch(words); setMessage(""); setError(""); setPlan(null); setPasting(false); window.history.replaceState(null, "", next === "active" ? "/" : `/?tab=${next}`); }
   async function run<T>(task: () => Promise<T>, done: (result: T) => void) {
     setBusy(true); setMessage(""); setError("");
     try { done(await task()); } catch (e) { setError((e as Error).message); }
-    setBusy(false);
+    setBusy(false); setAnswered((times) => times + 1);
   }
   const launch = (action: "search" | "reanalyze") => run(() => api<{ run: Run }>("/api/workflows", json("POST", { action })), (result) => addRun(result.run));
   useEffect(() => {
@@ -50,6 +54,7 @@ export default function Dashboard({ email, initialTab }: { email: string; initia
       <button className="button secondary" disabled={busy || active || !panel} onClick={() => launch("search")}>{busy || active ? "Buscando…" : "Buscar ahora"}</button>
     </div>}{tab === "unanalyzed" && <button className="button primary" disabled={busy || active} onClick={() => launch("reanalyze")}>Analizar ofertas</button>}</header>
     {tab === "active" && pasting && <PasteOffer onClose={() => setPasting(false)} />}
+    <div className="feedback" ref={feedback}>
     <RunProgress run={panel?.runs.find((item) => isActive(item))} />
     {error && <p className="error" role="alert">{error} {!panel && <button className="link-button" onClick={() => void reload()}>Reintentar</button>}</p>}
     {message && <p className="notice" role="status">{message}</p>}
@@ -57,6 +62,7 @@ export default function Dashboard({ email, initialTab }: { email: string; initia
       {plan.reasons.length > 0 && <ul>{plan.reasons.map(({ name, count }) => <li key={name}>{name}: {count.toLocaleString("es-ES")}</li>)}</ul>}
       <p>No se toca lo que archivaste a mano ni tus candidaturas. Puedes desarchivar cualquiera después.</p>
       <div className="actions"><button className="button primary" disabled={busy} onClick={() => refilter(true)}>{busy ? "Aplicando…" : "Aplicar filtro"}</button><button className="button secondary" disabled={busy} onClick={() => setPlan(null)}>Cancelar</button></div></div>}
+    </div>
     {(tab === "active" || tab === "unanalyzed" || tab === "archived") && <Offers key={tab} view={tab} range={range} checking={checking} onOpen={setOpened} onInternships={(show) => void setInternships(show)} search={search} {...shared} />}
     {tab === "today" && (pending || <Today range={range} {...shared} goToOffers={() => open("active")} />)}
     {tab === "applications" && <Board {...shared} goToOffers={() => open("active")} />}
