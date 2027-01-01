@@ -13,6 +13,7 @@ from typing import Any, Callable, Iterable
 from urllib.parse import urlsplit
 
 FRESH_DAYS = 2
+OWN_SOURCE = "Añadida por ti"  # Igual que en web/lib/jobs/own.ts.
 RECHECK_HOURS = 24  # Por debajo de FRESH_DAYS, para que no se escondan; más a menudo eran consultas de más.
 # Portal: (segundos entre peticiones, máximo por búsqueda). Indeed e InfoJobs bloquean la comprobación.
 PORTALS = {
@@ -56,6 +57,8 @@ def classify(status: int, final_url: str, body: str) -> str:
 def is_available(job: Any, now: datetime | None = None) -> bool:
     if is_closed(job) or (job.sync_status == "missing" and not portal(job.canonical_url)):
         return False
+    if getattr(job, "source", "") == OWN_SOURCE:  # No sale en ninguna búsqueda, así que no caduca.
+        return True
     return _seen(job) >= (now or datetime.now(timezone.utc)) - timedelta(days=FRESH_DAYS)
 
 

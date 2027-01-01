@@ -6,6 +6,9 @@ export const STATUSES = ["Nuevo", "Interesado", "Aplicado", "Entrevista", "Ofert
 export type Status = (typeof STATUSES)[number];
 export const isStatus = (value: unknown): value is Status => STATUSES.includes(value as Status);
 
+/** Fuente de las que pegas tú. Igual que OWN_SOURCE en worker/availability.py: no salen en ninguna búsqueda, así que no caducan. */
+export const OWN_SOURCE = "Añadida por ti";
+
 /** Lo mínimo de cada oferta para filtrar, ordenar y contar sin volver al servidor. */
 export type Job = {
   id: string; title: string; company: string; location: string; source: string; status: Status; archived: boolean; archiveReason: string;
@@ -91,7 +94,7 @@ export function toJob(row: any): Job {
     experience: [row.years, row.stated_years].find((value) => typeof value === "number" && value >= 0) ?? null,
     internship: isInternship(row.title),
     closed: isClosed(row.sync_status), // Donde no se puede abrir la oferta, dejar de salir en el buscador es la única señal de que se cerró.
-    lastSeen: row.sync_status === "missing" && !CHECKED_SOURCES.includes(cleanSource(row.source)) ? "" : row.last_seen_at || "",
+    lastSeen: row.source === OWN_SOURCE ? new Date().toISOString() : row.sync_status === "missing" && !CHECKED_SOURCES.includes(cleanSource(row.source)) ? "" : row.last_seen_at || "",
   };
 }
 
