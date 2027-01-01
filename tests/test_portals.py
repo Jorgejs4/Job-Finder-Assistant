@@ -314,3 +314,30 @@ def test_an_offer_saved_twice_does_not_break_the_search(source, kept, closed):
     TenantWorker(client, "u", scrapers=[Fake(source, [offer])]).run({"locations": ["Sevilla"]})
     assert client.db["job_runs"][0]["status"] == "completed"
     assert [(row["title"], row["source_job_id"]) for row in client.db["jobs"]] == [("Dev nuevo", kept), ("Dev", closed)]
+
+
+def test_linkedin_makes_few_queries_per_search():
+    portal, asked, _ = linkedin(*[listing("linkedin") for _ in range(LinkedInScraper.MAX_QUERIES)])
+    for role in "abcdefg":
+        portal.scrape_jobs(role, ["Sevilla"])
+    assert len(asked) == LinkedInScraper.MAX_QUERIES == len(portal.searched) and not portal.blocked
+
+
+def test_infojobs_uses_its_api_when_there_are_keys(monkeypatch):
+    monkeypatch.setattr(config, "INFOJOBS_CLIENT_ID", "id")
+    monkeypatch.setattr(config, "INFOJOBS_CLIENT_SECRET", "secret")
+    answers = {"offer": {"totalPages": 1, "offers": [{"title": "Dev", "city": "Camas", "link": "https://www.infojobs.net/camas/x/of-iab1", "author": {"name": "Acme"}, "published": "2026-12-02T08:05:28Z"}]},
+               "ab1": {"active": True, "description": "Texto", "minPay": {"amountValue": "20.000 €", "periodValue": "Bruto/año"}}}
+    portal, asked = InfoJobsScraper(), []
+
+    def get(url, **kwargs):
+        asked.append((url, kwargs))
+        answer = SimpleNamespace(status_code=200, json=lambda: answers[url.rsplit("/", 1)[1]])
+        answer.raise_for_status = lambda: answer
+        return answer
+
+    portal.client = SimpleNamespace(get=get)
+    [job] = portal.scrape_jobs("x", ["Sevilla"])
+    assert (job["company"], job["location"], job["date_posted"]) == ("Acme", "Camas, España", "2026-12-02")
+    assert asked[0][1]["params"]["province"] == "sevilla" and asked[0][1]["auth"] == ("id", "secret")
+    assert portal.read_offer(job["link"]) == ("Texto\nSalario: 20.000 € Bruto/año", "open")

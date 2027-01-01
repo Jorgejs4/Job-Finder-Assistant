@@ -23,6 +23,9 @@ class InfoJobsScraper(BaseScraper):
 
     Va despacio porque InfoJobs pide una verificación a quien consulta muy seguido. Si la pide,
     no se intenta superar: se deja InfoJobs hasta la siguiente búsqueda.
+
+    Con las claves de su API oficial se usa la API y no se lee la web. La lista de la API no trae el texto:
+    `read_offer` lo lee aparte, solo de las ofertas que interesan.
     """
 
     portals = ["InfoJobs"]
@@ -30,9 +33,12 @@ class InfoJobsScraper(BaseScraper):
     PAUSE = 20  # Segundos entre peticiones.
     MAX_PAGES = 2
     SECTOR_PAGES = 6  # Con más, el lugar es demasiado grande para leer el sector entero.
+    API = "https://api.infojobs.net/api/7/offer"
 
     def __init__(self):
         super().__init__()
+        keys = config.INFOJOBS_CLIENT_ID, config.INFOJOBS_CLIENT_SECRET
+        self.api = keys if all(keys) else None
         self._filters: Dict[str, Dict[str, str]] = {}  # Lugar -> filtro de InfoJobs, según se van viendo.
         self._blocked = False
         self._sector = ""  # Categoría de InfoJobs con más ofertas del primer puesto.
@@ -61,6 +67,62 @@ class InfoJobsScraper(BaseScraper):
         self.blocked["InfoJobs"] = self.problem
         print(f"[InfoJobs] {self.problem}")
         return {}
+
+    def _api_get(self, url: str, params: Dict[str, Any] | None = None) -> Any:
+        return self.client.get(url, params=params, auth=self.api, headers={"User-Agent": "job-finder-assistant", "Accept": "application/json"})
+
+    def _search_api(self, search_query: str, locations: List[str]) -> List[Dict[str, Any]]:
+        jobs: Dict[str, Dict[str, Any]] = {}
+        for location in locations or ["España"]:
+            place = _plain(config.LOCATION_ALIASES.get(location.lower().strip(), location))
+            params: Dict[str, Any] = {"q": search_query, "maxResults": 50}
+            if place in ("remoto", "remote"):
+                params["q"] += " teletrabajo"  # La API no filtra por teletrabajo.
+            elif place not in ("espana", "spain"):
+                params["province"] = place.replace(" ", "-")
+            for number in range(1, self.MAX_PAGES + 1):
+                if self._blocked:
+                    break
+                try:
+                    data = self._api_get(self.API, {**params, "page": number}).raise_for_status().json()
+                except Exception as exc:
+                    self._blocked = True
+                    self.problem = self.blocked["InfoJobs"] = f"la API no responde: {type(exc).__name__}"
+                    break
+                for offer in data.get("offers") or []:
+                    job = self._format_offer({
+                        **offer,
+                        "companyName": (offer.get("author") or {}).get("name"),
+                        "publishedAt": offer.get("published"),
+                        "description": "",
+                        "teleworking": "",
+                    }, location)
+                    job["experience_hint"] = self._extract_experience_hint(offer.get("requirementMin") or "", job["title"])
+                    if job["link"]:
+                        jobs.setdefault(job["link"], job)
+                if number >= data.get("totalPages", 0):
+                    break
+        print(f"[InfoJobs] {len(jobs)} ofertas para '{search_query}' (API)")
+        return list(jobs.values())
+
+    def read_offer(self, url: str) -> tuple[str, str]:
+        """Texto de una oferta por la API, con su sueldo si lo enseña, y si sigue admitiendo solicitudes."""
+        code = re.search(r"/of-i(\w+)", url)
+        if not code:
+            return "", "unknown"
+        try:
+            response = self._api_get(f"{self.API}/{code.group(1)}")
+            if response.status_code == 404:
+                return "", "closed"
+            data = response.raise_for_status().json()
+        except Exception as exc:
+            print(f"[InfoJobs] Oferta sin texto: {type(exc).__name__}")
+            return "", "unknown"
+        pay = [data.get(name) or {} for name in ("minPay", "maxPay")]
+        amounts = " - ".join(str(item["amountValue"]) for item in pay if item.get("amountValue"))
+        period = pay[0].get("periodValue") or pay[1].get("periodValue") or ""
+        parts = [data.get("description"), data.get("minRequirements"), f"Salario: {amounts} {period}".strip() if amounts else ""]
+        return "\n".join(part for part in parts if part)[:12000], "open" if data.get("active") else "unknown"
 
     def _learn_filters(self, aggregation: Dict[str, Any]) -> None:
         """Cada página trae los números de provincia y de teletrabajo: así no hay que tenerlos escritos."""
@@ -168,6 +230,8 @@ class InfoJobsScraper(BaseScraper):
         }
 
     def scrape_jobs(self, search_query: str, locations: List[str]) -> List[Dict[str, Any]]:
+        if self.api:
+            return self._search_api(search_query, locations)
         jobs: Dict[str, Dict[str, Any]] = {}
         for location in locations or ["España"]:
             place = _plain(config.LOCATION_ALIASES.get(location.lower().strip(), location))

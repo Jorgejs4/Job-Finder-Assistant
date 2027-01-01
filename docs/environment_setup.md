@@ -36,6 +36,7 @@ En `Settings > Secrets and variables > Actions > New repository secret`, crea:
 | `GEMINI_API_KEY` | Análisis Gemini |
 | `GEMINI_API_KEYS` | Rotación opcional de claves Gemini, separadas por comas y sin comillas |
 | `JOOBLE_API_KEY` | Opcional. Activa Jooble; la clave es gratuita en https://jooble.org/api/about |
+| `INFOJOBS_CLIENT_ID`, `INFOJOBS_CLIENT_SECRET` | Opcionales. Usan la API oficial de InfoJobs en vez de leer su web; se dan al registrar una aplicación en https://developer.infojobs.net/app/manage-app/create.xhtml |
 | `TELEGRAM_BOT_TOKEN` | Opcional. Activa los avisos; los pasos están en `web/README.md` |
 
 El scheduler usa el `GITHUB_TOKEN` automático del workflow y necesita `actions: write`, ya incluido en `tenant-scheduler.yml`.

@@ -29,7 +29,7 @@ from worker.private_logs import run_private, workflow_inputs
 MAX_FAILURES = 3  # Fallos seguidos de Gemini, que ya reintenta cada oferta, para dejar de insistir.
 MIN_TEXT = 301  # Con menos letras no es el texto de una oferta: los resúmenes de TecnoEmpleo llegaban a 300.
 # Portales cuya lista no trae el texto: (segundos entre ofertas, máximo por búsqueda); el resto entra en la siguiente.
-TEXTS = {"linkedin.com": (5.0, 100), "tecnoempleo.com": (1.0, 300)}
+TEXTS = {"linkedin.com": (5.0, 100), "tecnoempleo.com": (1.0, 300), "infojobs.net": (1.0, 200)}
 MAX_BLOCKS = 3
 MAX_ROLES = 6
 REPORT_EVERY = 5  # Segundos entre avisos de progreso a la web.
@@ -224,6 +224,12 @@ def analyze_job(gemini: Any, cv_text: str, job: Job, settings: WorkflowConfig, s
     return {**with_score(with_facts(job, analysis)), "rules": ANALYSIS_RULES, "details_pending": False}  # Hay análisis antiguos a los que les faltaban los detalles.
 
 
+def _text_portal(url: str) -> str | None:
+    """El portal de `TEXTS` al que pertenece un enlace."""
+    host = urlsplit(url or "").hostname or ""
+    return next((name for name in TEXTS if host == name or host.endswith(f".{name}")), None)
+
+
 class TenantWorker:
     def __init__(
         self,
@@ -407,7 +413,7 @@ class TenantWorker:
         """Pone el texto a las ofertas que llegan sin él. Las nuevas que sigan sin texto esperan a otra búsqueda."""
         ready: list[Job] = []
         for job in jobs:
-            if job.description or checked_portal(job.canonical_url) not in self.readers:
+            if job.description or _text_portal(job.canonical_url) not in self.readers:
                 ready.append(job)
                 continue
             old = self.saved.get(job.canonical_url)
@@ -431,7 +437,7 @@ class TenantWorker:
 
     def _read(self, url: str) -> tuple[str, str]:
         """Texto y estado de una oferta; vacío si su portal ha llegado al máximo o deja de responder."""
-        name = checked_portal(url)
+        name = _text_portal(url)
         pause, limit = TEXTS[name]
         done = self.reads.get(name, 0)
         if done >= limit or self.misses.get(name, 0) >= MAX_BLOCKS:
@@ -447,7 +453,7 @@ class TenantWorker:
         """Ofertas a la vista que se guardaron sin su texto entero y no han salido en esta búsqueda."""
         completed = []
         for job in list(self.saved.values()):
-            if job.archived or not is_available(job) or len(job.description or "") >= MIN_TEXT or checked_portal(job.canonical_url) not in self.readers:
+            if job.archived or not is_available(job) or len(job.description or "") >= MIN_TEXT or _text_portal(job.canonical_url) not in self.readers:
                 continue
             text, state = self._read(job.canonical_url)
             if state == "closed":
@@ -891,7 +897,9 @@ def _build(client: Any, user_id: str, settings: WorkflowConfig) -> TenantWorker:
         profile=profile,
         rules=ANALYSIS_RULES,
         far_places=gemini.far_places,
-        readers={name: scraper.read_offer for scraper in scrapers for name in TEXTS if name == f"{scraper.portals[0].lower()}.com"},
+        # InfoJobs solo da el texto aparte por su API; leyendo la web ya viene en la lista.
+        readers={name: scraper.read_offer for scraper in scrapers for name in TEXTS
+                 if name.split(".")[0] == scraper.portals[0].lower() and getattr(scraper, "api", True)},
     )
     return worker
 

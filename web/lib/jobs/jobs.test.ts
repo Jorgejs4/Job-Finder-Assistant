@@ -4,7 +4,7 @@ import { archiveReason, planRefilter, workMode, type RuleInput } from "./archive
 import { checkOffer, classify, isCheckable } from "./availability";
 import { queueRun } from "./launch";
 import { ANY_RANGE, countBy, daysSince, inView, median, LOW_SCORE, NO_FILTERS, queryJobs, skillDemand, sliderYears, toCheck, toCsv, yearsLabel, type Filters } from "./query";
-import { blockedPortals, isActive, isQueued, isRunning, mergeRuns, percent, QUEUE_LIMIT_MS, RUN_LIMIT_MS } from "./runs";
+import { isActive, isQueued, isRunning, mergeRuns, percent, QUEUE_LIMIT_MS, RUN_LIMIT_MS, shownErrors } from "./runs";
 import { hourlyText, isInternship, parseSalary, payText, toJob, type Job } from "./types";
 
 const job = (extra: Partial<Job>): Job => ({ id: "1", title: "Backend", company: "Acme", location: "Sevilla", source: "Indeed", status: "Nuevo", archived: false, archiveReason: "", createdAt: "2026-12-01", score: 50, internship: false, mode: "Remoto", salary: 30000, salaryMax: 0, salaryEstimated: false, hourly: "", tech: [], experience: null, closed: false, lastSeen: new Date().toISOString(), ...extra });
@@ -237,20 +237,9 @@ describe("configuración", () => {
   });
 });
 
-describe("portales que no se dejan leer", () => {
-  const info = "InfoJobs: búsqueda incompleta (pide una verificación)", run = (day: number, errors: string[], extra = {}) => ({ status: "completed", started_at: `2026-12-${String(day).padStart(2, "0")}T08:00:00Z`, stats: { new: 0 }, errors, ...extra });
-  it("avisa a la tercera seguida y cuenta la racha entera", () => {
-    expect(blockedPortals([run(12, [info]), run(11, [info])])).toEqual([]);
-    expect(blockedPortals([run(10, []), run(12, [info]), run(13, ["InfoJobs: 0 ofertas (pide una verificación)", "Remotive: 0 ofertas"]), run(11, [info])])).toMatchObject([{ portal: "InfoJobs", runs: 3, reason: "pide una verificación", link: "https://www.infojobs.net" }]);
-  });
-  it("se quita en cuanto el portal vuelve; las que siguen en marcha o no leen portales no cuentan", () => {
-    const three = [run(10, [info]), run(11, [info]), run(12, [info])];
-    expect(blockedPortals([...three, run(13, [])])).toEqual([]);
-    expect(blockedPortals([...three, run(13, [], { status: "running" }), run(14, [], { stats: {} })])).toHaveLength(1);
-  });
-  it("«nada nuevo» y los fallos de una oferta no son bloqueos", () => {
-    const errors = ["LinkedIn: 0 ofertas (nada nuevo desde la última búsqueda)", "https://x.test/1: Gemini no ha respondido (503)"];
-    expect(blockedPortals([10, 11, 12].map((day) => run(day, errors)))).toEqual([]);
-    expect(blockedPortals([10, 11, 12].map((day) => run(day, ["JobSpy/indeed: 0 ofertas (error 403)"])))[0]).toMatchObject({ portal: "Indeed" });
+describe("avisos de una búsqueda", () => {
+  it("los fallos al leer un portal no se enseñan; los demás sí", () => {
+    const shown = ["Telegram: no se pudo enviar el aviso (x)", "https://x.test/1: Gemini no ha respondido (503)"];
+    expect(shownErrors(["InfoJobs: búsqueda incompleta (pide una verificación)", "JobSpy/indeed: 0 ofertas (error 403)", "Remotive: 0 ofertas", ...shown])).toEqual(shown);
   });
 });

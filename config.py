@@ -10,6 +10,9 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 # Varias claves separadas por comas: si una se queda sin cuota, sigue con otra.
 GEMINI_API_KEYS = [key.strip() for key in os.getenv("GEMINI_API_KEYS", "").split(",") if key.strip()] or ([GEMINI_API_KEY] if GEMINI_API_KEY else [])
 JOOBLE_API_KEY = os.getenv("JOOBLE_API_KEY", "")
+# API oficial de InfoJobs: con las dos, se usa en vez de leer su web.
+INFOJOBS_CLIENT_ID = os.getenv("INFOJOBS_CLIENT_ID", "")
+INFOJOBS_CLIENT_SECRET = os.getenv("INFOJOBS_CLIENT_SECRET", "")
 
 MAX_JOBS_PER_SCRAPER = int(os.getenv("MAX_JOBS_PER_SCRAPER", "250"))
 REQUEST_TIMEOUT = int(os.getenv("REQUEST_TIMEOUT", "20"))

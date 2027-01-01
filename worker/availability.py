@@ -13,7 +13,7 @@ from typing import Any, Callable, Iterable
 from urllib.parse import urlsplit
 
 FRESH_DAYS = 2
-RECHECK_HOURS = 6
+RECHECK_HOURS = 24  # Por debajo de FRESH_DAYS, para que no se escondan; más a menudo eran consultas de más.
 # Portal: (segundos entre peticiones, máximo por búsqueda). Indeed e InfoJobs bloquean la comprobación.
 PORTALS = {
     "linkedin.com": (3.0, 100),
