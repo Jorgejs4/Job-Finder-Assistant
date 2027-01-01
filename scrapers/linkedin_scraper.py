@@ -16,7 +16,8 @@ class LinkedInScraper(BaseScraper):
 
     LinkedIn corta a quien pregunta deprisa: se piden pocas ofertas de cada puesto, para que haya
     de todos, y tras un corte se espera y se sigue donde iba. Gastadas las esperas, se deja hasta
-    la siguiente búsqueda. La lista no trae el texto de cada oferta: `read_offer` lo lee aparte,
+    la siguiente búsqueda. Cada búsqueda hace solo `MAX_QUERIES` consultas, las que más llevan esperando:
+    como cada una pide todo lo publicado desde la anterior, las demás no pierden ofertas, solo tardan más. La lista no trae el texto de cada oferta: `read_offer` lo lee aparte,
     para pedir solo el de las que interesan.
 
     De cada consulta ya completada (`last`) solo se pide lo publicado desde entonces: repetir el
@@ -27,6 +28,7 @@ class LinkedInScraper(BaseScraper):
     PAUSE = 15  # Segundos entre búsquedas; entre páginas ya espera JobSpy.
     COOLDOWN = 90  # Segundos de espera tras un corte.
     MAX_WAITS = 4  # Esperas al buscar y, aparte, al leer textos.
+    MAX_QUERIES = 4  # Por búsqueda; con todas a la vez LinkedIn cortaba casi al empezar.
     MAX_JOBS = 40  # Por puesto y lugar.
     MARGIN = timedelta(hours=24)  # LinkedIn tarda en listar algunas ofertas: las ventanas se pisan.
     DISTANCE = 25  # Millas, lo mismo que usa la web de LinkedIn.
@@ -37,6 +39,7 @@ class LinkedInScraper(BaseScraper):
         self._last = last or {}
         self.searched: Dict[str, tuple[str, set[str]]] = {}  # Consulta completada -> cuándo y qué ofertas dio.
         self._started = self._stopped = False
+        self._queries = 0
         self._waits = {"search": self.MAX_WAITS, "text": self.MAX_WAITS}
 
     def _wait(self, task: str) -> bool:
@@ -80,6 +83,9 @@ class LinkedInScraper(BaseScraper):
         jobs: Dict[str, Dict[str, Any]] = {}
         for place in locations or ["España"]:
             query, location, key = self._query(search_query, place)
+            if self._queries >= self.MAX_QUERIES:
+                break
+            self._queries += 1
             started, links = datetime.now(timezone.utc).isoformat(), set()
             read = 0
             while not self._stopped and read < self.MAX_JOBS:

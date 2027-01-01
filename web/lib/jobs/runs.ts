@@ -26,32 +26,5 @@ export function mergeRuns<T extends { id: string; started_at: string }>(runs: T[
   return [latest, ...runs.filter((run) => run.id !== latest.id && Date.parse(run.started_at) <= at)];
 }
 
-/** Búsquedas seguidas sin poder leer un portal a partir de las que se avisa. */
-export const BLOCKED_RUNS = 3;
-const SITES: Record<string, string> = {
-  InfoJobs: "https://www.infojobs.net", LinkedIn: "https://www.linkedin.com/jobs", Indeed: "https://es.indeed.com", TecnoEmpleo: "https://www.tecnoempleo.com",
-  Himalayas: "https://himalayas.app/jobs", GetOnBoard: "https://www.getonbrd.com", Remotive: "https://remotive.com", Jooble: "https://es.jooble.org",
-};
-export type Blocked = { portal: string; runs: number; reason: string; link?: string };
-
-/** Fallos de portal de una búsqueda, por nombre. «Nada nuevo» no es un fallo: el portal respondió. */
-function failures(errors: unknown[] | null): Map<string, string> {
-  const found = new Map<string, string>();
-  for (const error of errors || []) {
-    const match = /^([\w/ ]+): (?:búsqueda incompleta|0 ofertas) \((.+)\)$/.exec(String(error));
-    if (!match || match[2].startsWith("nada nuevo")) continue;
-    const name = match[1].split("/").pop()!;
-    found.set(name.charAt(0).toUpperCase() + name.slice(1), match[2]);
-  }
-  return found;
-}
-
-/** Portales que llevan varias búsquedas seguidas fallando, hasta la última terminada. */
-export function blockedPortals(runs: { status: string; started_at: string; stats: { new?: number } | null; errors: unknown[] | null }[]): Blocked[] {
-  // Volver a analizar no lee portales: ni rompe la racha ni la alarga.
-  const done = runs.filter((run) => run.status === "completed" && run.stats?.new !== undefined).sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)).map((run) => failures(run.errors));
-  return [...(done[0] || [])].map(([portal, reason]) => {
-    const end = done.findIndex((run) => !run.has(portal));
-    return { portal, reason, runs: end < 0 ? done.length : end, link: SITES[portal] };
-  }).filter((item) => item.runs >= BLOCKED_RUNS);
-}
+/** Avisos de una búsqueda que se enseñan. Los fallos al leer un portal son de depuración: quedan en `job_runs.errors`, sin salir en la web. */
+export const shownErrors = (errors: unknown[] | null) => (errors || []).filter((error) => !/^[\w/ ]+: (búsqueda incompleta|0 ofertas)( \(.*\))?$/.test(String(error)));

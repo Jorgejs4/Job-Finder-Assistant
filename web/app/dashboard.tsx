@@ -1,7 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, json } from "../lib/api";
-import BlockedPortals from "./panel/blocked";
 import Board from "./panel/board";
 import { plural, usePanel, type Run } from "./panel/data";
 import Learn from "./panel/learn";
@@ -53,7 +52,6 @@ export default function Dashboard({ email, initialTab }: { email: string; initia
       {plan.reasons.length > 0 && <ul>{plan.reasons.map(({ name, count }) => <li key={name}>{name}: {count.toLocaleString("es-ES")}</li>)}</ul>}
       <p>No se toca lo que archivaste a mano ni tus candidaturas. Puedes desarchivar cualquiera después.</p>
       <div className="actions"><button className="button primary" disabled={busy} onClick={() => refilter(true)}>{busy ? "Aplicando…" : "Aplicar filtro"}</button><button className="button secondary" disabled={busy} onClick={() => setPlan(null)}>Cancelar</button></div></div>}
-    {(tab === "active" || tab === "runs") && panel && <BlockedPortals runs={panel.runs} />}
     {(tab === "active" || tab === "unanalyzed" || tab === "archived") && <Offers key={tab} view={tab} range={range} checking={checking} onOpen={setOpened} onInternships={(show) => void setInternships(show)} search={search} {...shared} />}
     {tab === "today" && (pending || <Today range={range} {...shared} goToOffers={() => open("active")} />)}
     {tab === "applications" && <Board {...shared} goToOffers={() => open("active")} />}
