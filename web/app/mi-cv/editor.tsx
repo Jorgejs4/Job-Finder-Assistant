@@ -18,6 +18,11 @@ const tidy = (cv: BaseCv): BaseCv => ({
   ...cv, experience: cv.experience.map((e) => ({ ...e, bullets: e.bullets.map((b) => b.trim()).filter(Boolean) })),
 });
 
+const TECH_GROUP = "Otras tecnologías";
+const addSkill = (skills: BaseCv["skills"], name: string) => skills.some((g) => g.category === TECH_GROUP)
+  ? skills.map((g) => (g.category === TECH_GROUP ? { ...g, items: [...g.items, name] } : g))
+  : [...skills, { category: TECH_GROUP, items: [name] }];
+
 export default function BaseCvEditor({ email }: { email: string }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [cv, setCv] = useState<BaseCv | null>(null);
@@ -130,7 +135,7 @@ export default function BaseCvEditor({ email }: { email: string }) {
           <TextField label="Nombre" value={p.name} onChange={(name) => change("projects", p.id, { name })} /><TextArea label="Descripción" value={p.description} onChange={(description) => change("projects", p.id, { description })} />
           <button type="button" className="link-button" onClick={() => remove("projects", p.id)}>Quitar proyecto</button></div>)}
           <button type="button" className="button secondary" onClick={() => edit({ projects: [...cv.projects, { id: newId(), name: "", description: "" }] })}>Añadir proyecto</button>
-          <GithubRepos initialUser="" full={cv.projects.length >= 30} onAdd={({ id, name, description }) => edit({ projects: [...cv.projects, { id, name, description }] })} /></section>
+          <GithubRepos cv={cv} onAdd={({ id, name, description }) => edit({ projects: [...cv.projects, { id, name, description }] })} onAddTech={(name) => edit({ skills: addSkill(cv.skills, name) })} /></section>
         <section className="cv-panel"><h2>Formación</h2>{cv.education.map((e) => <div className="cv-item" key={e.id}>
           <div className="field-row"><TextField label="Título" value={e.degree} onChange={(degree) => change("education", e.id, { degree })} /><TextField label="Centro" value={e.institution} onChange={(institution) => change("education", e.id, { institution })} /><TextField label="Año" value={e.year} onChange={(year) => change("education", e.id, { year })} /></div>
           <button type="button" className="link-button" onClick={() => remove("education", e.id)}>Quitar formación</button></div>)}

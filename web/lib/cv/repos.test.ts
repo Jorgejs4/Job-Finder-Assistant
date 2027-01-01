@@ -19,11 +19,14 @@ describe("repositorios de GitHub", () => {
     await saveDraft(repo, { ...sampleBase, contact: "github.com/lucia" });
     await confirmBase(repo);
     const fetcher = vi.fn(async (url: string) => url.includes("/readme")
-      ? new Response("", { status: 404 })
+      ? new Response("Usa FastAPI")
+      : url.includes("/languages") ? Response.json({ Python: 10 })
       : Response.json([api("api"), api("copia", { fork: true }), api("Tienda"), api("vacio", { description: null }), api("medias")]));
-    const generate = vi.fn().mockResolvedValue({ repos: [{ name: "api", description: "Una API" }, { name: "medias", description: "" }, { name: "inventado", description: "no" }] });
+    const generate = vi.fn().mockResolvedValue({ repos: [{ name: "api", description: "Una API", tech: ["FastAPI", "Kubernetes", "python"] }, { name: "medias", description: "" }, { name: "inventado", description: "no" }] });
     const result = await proposeRepos(repo, generate, "", 50, fetcher as unknown as typeof fetch);
     expect(result.repos.map((r) => [r.id, r.description])).toEqual([["gh-api", "Una API"]]);
+    // Lo que el README no nombra no se ofrece; «Tienda» ya está en el CV y aporta solo tecnologías.
+    expect(result.tech).toEqual([{ name: "Python", repos: ["Tienda", "api", "vacio", "medias"] }, { name: "FastAPI", repos: ["api"] }]);
     for (const typed of [" @lucia ", "https://github.com/lucia/", "github.com/lucia?tab=repositories"])
       expect((await proposeRepos(repo, generate, typed, 50, fetcher as unknown as typeof fetch)).username).toBe("lucia");
     await expect(proposeRepos(repo, generate, "a/../b", 50, fetcher as unknown as typeof fetch)).rejects.toMatchObject({ status: 400 });
