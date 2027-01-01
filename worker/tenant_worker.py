@@ -21,7 +21,7 @@ from utils.offer_facts import REPEATED_REASON, clean_company, clean_line, clean_
 from utils.offer_rules import AREA_REASON, ELSEWHERE_REASON, OFF_PROFILE_REASON, is_remote, is_remote_job, outside_experience, required_years, workplace
 from utils.tenant_repository import Job, JobRun, TenantRepository
 from utils.workflow_config import WorkflowConfig
-from worker.availability import check_jobs, is_available, is_closed, portal as checked_portal
+from worker.availability import OWN_SOURCE, check_jobs, is_available, is_closed, portal as checked_portal
 from worker.notices import notify, pays_less
 from worker.private_logs import run_private, workflow_inputs
 
@@ -579,7 +579,8 @@ class TenantWorker:
         progress: dict[str, Any] = {"stats": {}, "errors": []}
         try:
             self._run(run, settings, do_reanalyze, started, progress)
-            self._notify(settings, progress)
+            if not settings.offer_id:
+                self._notify(settings, progress)
         except BaseException as exc:  # También cuando Actions la corta o se cancela a mano.
             reason = str(exc) if isinstance(exc, Exception) else "Se cortó antes de terminar"
             self.repo.finish_run(run.id, status="failed", stats=progress["stats"], errors=[*progress["errors"], reason])
@@ -605,7 +606,11 @@ class TenantWorker:
         searched: dict[str, str] = {}
         errors: list[str] = progress["errors"]
         known: set[str] | None = None  # Enlaces que ya estaban guardados.
-        if not do_reanalyze:
+        if settings.offer_id:  # Solo la que acabas de pegar: sin portales ni filtros sobre lo demás.
+            job = self.repo.get_job(settings.offer_id)
+            self.saved = {job.canonical_url: job} if job else {}
+            saved = list(self.saved.values())
+        elif not do_reanalyze:
             found = self._read_portals(settings.locations)
             self._report("review", now=True)
             self._load_saved()
@@ -671,7 +676,7 @@ class TenantWorker:
             content_hash = _hash({"title": job.title, "company": job.company, "description": job.description, "url": job.canonical_url})
             changed = bool(job.analysis) and job.content_hash != content_hash
             # Si el texto ha cambiado, los años que se dedujeron del anterior ya no valen.
-            if not changed and outside_experience(job_years(job), settings.min_offer_experience, settings.max_offer_experience):
+            if not changed and job.source != OWN_SOURCE and outside_experience(job_years(job), settings.min_offer_experience, settings.max_offer_experience):
                 continue
             old_cv = do_reanalyze and self.profile_key and job.analysis_hash != self.profile_key
             if job.content_hash == content_hash and not self._incomplete(job) and not old_cv:
