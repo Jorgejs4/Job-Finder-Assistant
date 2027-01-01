@@ -63,6 +63,14 @@ export const interviewSchema = z.object({
   preparation_tips: z.array(required.max(600)).max(8),
 });
 
+export const feedbackSchema = z.object({
+  score: z.number().int().min(0).max(10),
+  good: z.array(required.max(600)).max(5),
+  improve: z.array(required.max(600)).max(5),
+  better: required.max(3000),
+});
+export type Feedback = z.infer<typeof feedbackSchema>;
+
 export const summarySchema = z.object({ summary: z.string().max(1500) });
 export const companySchema = z.object({ name: z.string().max(120), about: z.string().max(1200) });
 export type CompanyNews = { title: string; link: string; source: string; date: string };

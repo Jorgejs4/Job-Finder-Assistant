@@ -2,11 +2,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api, json } from "../../lib/api";
 import type { Discard } from "../../lib/jobs/discards";
+import type { CheckedFeedback } from "../../lib/cv/practice";
 import type { CompanyResearch } from "../../lib/cv/types";
 import { followUpMessage } from "../../lib/jobs/follow-up";
 import { groupRequirements, toRequirements } from "../../lib/jobs/requirements";
 import { isDue, waitingDays } from "../../lib/jobs/query";
 import { STATUSES, type Job, type Status } from "../../lib/jobs/types";
+import { TextArea } from "../fields";
 import { payText, plural, type Application, type Patch } from "./data";
 import DiscardButton from "./discard";
 import { Choice, Score } from "./offers";
@@ -105,6 +107,38 @@ function Summary({ jobId, saved, description, link }: { jobId: string; saved?: s
   return <section><h3>Resumen de la oferta</h3><p className="offer-summary">{summary}</p>{!link && description && <Fold title="Descripción completa">{full}</Fold>}</section>;
 }
 
+/** Una pregunta cada vez, sin ver la respuesta sugerida. Nada se guarda. */
+function Practice({ jobId, questions, onClose }: { jobId: string; questions: string[]; onClose: () => void }) {
+  const [at, setAt] = useState(0), [answer, setAnswer] = useState(""), [result, setResult] = useState<CheckedFeedback | null>(null);
+  const [scores, setScores] = useState<number[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  async function grade() {
+    setBusy(true); setError("");
+    try {
+      const { feedback } = await api<{ feedback: CheckedFeedback }>(`/api/jobs/${jobId}/interview`, json("POST", { question: questions[at], answer }));
+      setResult(feedback); setScores((all) => [...all, feedback.score]);
+    } catch (e) { setError((e as Error).message); }
+    setBusy(false);
+  }
+  const next = () => { setAt(at + 1); setAnswer(""); setResult(null); setError(""); };
+  if (at >= questions.length) return <div role="status"><h4>Entrevista terminada</h4>
+    <p>{scores.length ? `Nota media: ${(scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1).replace(".", ",")} sobre 10, en ${plural(scores.length, "respuesta", "respuestas")}.` : "No has respondido ninguna pregunta."}</p>
+    <button className="button secondary" onClick={onClose}>Ver las preguntas</button></div>;
+  return <div className="question">
+    <p className="muted">Pregunta {at + 1} de {questions.length}</p><strong>{questions[at]}</strong>
+    <TextArea label="Tu respuesta" value={answer} onChange={setAnswer} placeholder="Escríbela o díctala con el teclado" />
+    {result && <div role="status"><h4>Nota: {result.score} sobre 10</h4>
+      <List title="Bien" items={result.good} /><List title="Mejora" items={result.improve} />
+      <h4>Así podrías decirlo</h4><p>{result.better}</p>
+      {result.claims.length > 0 && <p className="warning-box">Revisa antes de usarla: {result.claims.map((claim) => `«${claim.value}»`).join(", ")} no {result.claims.length === 1 ? "está" : "están"} en tu CV.</p>}</div>}
+    {error && <p className="error" role="alert">{error}</p>}
+    <div className="actions">
+      {!result && <button className="button primary" disabled={busy || answer.trim().length < 2} onClick={() => void grade()}>{busy ? "Corrigiendo…" : "Corregir"}</button>}
+      <button className="button secondary" disabled={busy} onClick={next}>{!result ? "Saltar" : at + 1 < questions.length ? "Siguiente" : "Ver resultado"}</button>
+      <button className="link-button" disabled={busy} onClick={onClose}>Salir</button>
+    </div>
+  </div>;
+}
+
 function Interview({ jobId, saved, expanded }: { jobId: string; saved?: Prep | null; expanded: boolean }) {
   const [created, setCreated] = useState<Prep | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const prep = created ?? saved;
@@ -117,12 +151,15 @@ function Interview({ jobId, saved, expanded }: { jobId: string; saved?: Prep | n
   }
   const failed = error && <p className="error" role="alert">{error}</p>;
   const warning = <p className="muted">Las respuestas salen de tu CV. Repásalas antes de usarlas.</p>;
+  const [practising, setPractising] = useState(false);
   if (!prep) return <section><h3>Preparar la entrevista</h3><p>Preguntas probables para esta oferta, con respuestas sugeridas.</p>{warning}{failed}
     <button className="button secondary" disabled={busy} onClick={() => void create()}>{busy ? "Creando…" : "Crear preguntas"}</button></section>;
-  return <details open={expanded || !!created}><summary>Preparar la entrevista</summary>{warning}
-    <Questions title="Preguntas técnicas" items={prep.technical_questions} /><Questions title="Preguntas sobre ti" items={prep.behavioral_questions} />
-    <List title="Temas que repasar" items={prep.key_topics} /><List title="Consejos" items={prep.preparation_tips} />
-    {failed}<button className="link-button" disabled={busy} onClick={() => void create()}>{busy ? "Creando…" : "Volver a crear"}</button></details>;
+  return <details open={expanded || !!created}><summary>Preparar la entrevista</summary>
+    {practising ? <Practice jobId={jobId} questions={[...(prep.technical_questions ?? []), ...(prep.behavioral_questions ?? [])].flatMap((item) => item.question ?? [])} onClose={() => setPractising(false)} />
+      : <>{warning}<button className="button secondary" onClick={() => setPractising(true)}>Hacer entrevista simulada</button>
+        <Questions title="Preguntas técnicas" items={prep.technical_questions} /><Questions title="Preguntas sobre ti" items={prep.behavioral_questions} />
+        <List title="Temas que repasar" items={prep.key_topics} /><List title="Consejos" items={prep.preparation_tips} />
+        {failed}<button className="link-button" disabled={busy} onClick={() => void create()}>{busy ? "Creando…" : "Volver a crear"}</button></>}</details>;
 }
 
 function Company({ jobId, company, saved, guess }: { jobId: string; company: string; saved?: CompanyResearch | null; guess: Extra["company_profile"] }) {

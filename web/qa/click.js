@@ -41,6 +41,7 @@ for(const [name,vp] of Object.entries(VPS)){ const {page:p,errors,log}=await ope
   await T('estado',async()=>{await p.locator('article').getByLabel('Estado').selectOption('Interesado');await p.waitForTimeout(200)});
   await T('buscar info empresa',async()=>{await btn('Buscar información').click();await see('Acme crece')});
   await T('preguntas entrevista',async()=>{await btn('Crear preguntas').click();await see('¿Qué es REST?')});
+  await T('entrevista simulada',async()=>{await btn('Hacer entrevista simulada').click();await p.getByLabel('Tu respuesta').fill('Un estilo de API.');await btn('Corregir').click();await see('Nota: 7 sobre 10');await btn('Ver resultado').click();await see('Nota media: 7,0');await btn('Ver las preguntas').click()});
   await T('descartar cancelar',async()=>{await p.locator('article').getByRole('button',{name:'Descartar'}).click();await btn('Cancelar').click()});
   await T('descartar con motivo',async()=>{const t=await count().catch(()=>0);await p.locator('article').getByRole('button',{name:'Descartar'}).click();await btn('Otro motivo').click();await p.waitForTimeout(300)});
   await go('/?tab=archived');
