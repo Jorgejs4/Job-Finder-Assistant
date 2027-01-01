@@ -15,7 +15,7 @@ class FakeGemini:
 
     def analyze_offer(self, *_):
         self.calls += 1
-        return OfferAnalysis(**{"match_score": 80, "tech_stack": ["Python"], "work_mode": "Remoto", "estimated_salary": 30000, "salary_is_estimate": True, "required_experience": 2, "tailored_advice": "Destaca Python", "admits_students": "", "requirements": [], **self.values})
+        return OfferAnalysis(**{"match_score": 80, "tech_stack": ["Python"], "work_mode": "Remoto", "estimated_salary": 30000, "salary_is_estimate": True, "required_experience": 2, "summary": "Resumen", "tailored_advice": "Destaca Python", "admits_students": "", "requirements": [], **self.values})
 
 
 class FakeRepo:

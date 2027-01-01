@@ -15,7 +15,7 @@ import Requirements, { requirementsSummary } from "./requirements";
 type Question = { question?: string; answer?: string };
 type Prep = { technical_questions?: Question[]; behavioral_questions?: Question[]; key_topics?: string[]; preparation_tips?: string[] };
 type Extra = {
-  description?: string; canonical_url?: string; advice?: string; letter?: string; experience?: number; requirements?: unknown; /** Lo que se parece el puesto a tu perfil, sin contar los requisitos. */ affinity?: number | null;
+  description?: string; canonical_url?: string; advice?: string; letter?: string; experience?: number; summary?: string; requirements?: unknown; /** Lo que se parece el puesto a tu perfil, sin contar los requisitos. */ affinity?: number | null;
   interview?: Prep | null;
   research?: CompanyResearch | null;
   company_profile?: { name?: string; industry?: string; size?: string; culture?: string; salary_range?: string; pros?: string[]; cons?: string[]; recommendation?: string } | null;
@@ -69,8 +69,8 @@ export default function Detail({ job, application, onClose, onUpdate, onArchive 
       {requirements && <section><h3>¿Cumples los requisitos?</h3><p>{requirementsSummary(requirements)}</p>
         {typeof extra.affinity === "number" && <p className="muted">Encaje del {job.score! + (job.drop?.points ?? 0)} %: el puesto se parece un {extra.affinity} % a tu perfil{essential.length ? ` y cumples ${groupRequirements(essential).met.length} de ${plural(essential.length, "requisito imprescindible", "requisitos imprescindibles")}` : ""}.</p>}
         {job.drop && <p className="muted">{dropLabel(job.drop)}</p>}<Requirements items={requirements} /></section>}
+      <Summary jobId={job.id} saved={extra.summary} description={extra.description} link={link} />
       {extra.advice && <section><h3>Cómo presentarte</h3><p>{extra.advice}</p></section>}
-      <section><h3>Descripción</h3><p>{extra.description || "El portal no publicó la descripción."}</p></section>
       <Interview key={job.id} jobId={job.id} saved={extra.interview} expanded={job.status === "Entrevista"} />
       <Company key={`c${job.id}`} jobId={job.id} company={job.company} saved={extra.research} guess={company} />
       {projects && <Fold title="Tus proyectos para esta oferta"><List title="Los que encajan" items={projects.matching_projects} /><List title="Los que te faltan" items={projects.missing_project_types} />{projects.project_advice && <p>{projects.project_advice}</p>}</Fold>}
@@ -87,6 +87,22 @@ function FollowUp({ days, message, onDone }: { days: number; message: string; on
     <div className="actions"><button className="button secondary" onClick={() => void copy()}>{copied ? "Copiado" : "Copiar mensaje"}</button><button className="button secondary" onClick={onDone}>Ya les he escrito</button></div>
     {copied === false && <><p className="old-text" role="alert">No se ha podido copiar. Selecciona el texto y cópialo tú:</p><p className="old-text">{message}</p></>}
   </div>;
+}
+
+/** El resumen sustituye a la descripción; sin él (o sin enlace a la oferta) se ve el texto del portal. */
+function Summary({ jobId, saved, description, link }: { jobId: string; saved?: string; description?: string; link?: string }) {
+  const [summary, setSummary] = useState(saved ?? ""), [busy, setBusy] = useState(!saved && !!description);
+  useEffect(() => {
+    if (saved || !description) return;
+    const controller = new AbortController();
+    api<{ summary: string }>(`/api/jobs/${jobId}/summary`, { ...json("POST", {}), signal: controller.signal })
+      .then((data) => setSummary(data.summary)).catch(() => {}).finally(() => { if (!controller.signal.aborted) setBusy(false); });
+    return () => controller.abort();
+  }, [jobId, saved, description]);
+  const full = <p>{description || "El portal no publicó la descripción."}</p>;
+  if (busy) return <section><h3>Resumen de la oferta</h3><p className="muted" role="status">Resumiendo…</p></section>;
+  if (!summary) return <section><h3>Descripción</h3>{full}</section>;
+  return <section><h3>Resumen de la oferta</h3><p className="offer-summary">{summary}</p>{!link && description && <Fold title="Descripción completa">{full}</Fold>}</section>;
 }
 
 function Interview({ jobId, saved, expanded }: { jobId: string; saved?: Prep | null; expanded: boolean }) {
