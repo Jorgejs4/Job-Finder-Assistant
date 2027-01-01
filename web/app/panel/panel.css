@@ -87,6 +87,12 @@ article .muted a{color:var(--accent)}
 .discard{flex-basis:100%;display:grid;gap:8px;color:var(--text-soft);font-size:14px}.actions .link-button,.notice .link-button{text-align:left}
 /* Preparar solicitud: CV, carta, respuestas y enlace, de arriba abajo. */
 .apply{max-width:820px}.apply .cv-panel{padding-bottom:22px}.apply .cv-panel :is(h2,h3){font-size:19px;margin:0 0 8px}.apply details{border:0;padding:0 0 12px}.apply .warning-box .actions{margin-top:10px}
-@media(max-width:750px){.topbar{gap:8px}.topbar h1{font-size:22px}.topbar .actions{gap:6px}.topbar .button{padding:9px 10px;font-size:13px;white-space:nowrap}}
+@media(max-width:750px){.topbar{gap:8px}.topbar h1{font-size:20px}.topbar .actions{gap:6px}.topbar .button{padding:9px 10px;font-size:13px;white-space:nowrap}}
 .news a{color:var(--accent)}
 .feedback{scroll-margin-top:70px}
+/* Móvil: dedo en vez de ratón, columnas una debajo de otra y menos cosas antes de las ofertas. */
+@media(max-width:750px){
+.link-button,.icon-button,button.pill,.ticket>button{min-height:44px}.icon-button,button.pill{min-width:44px}summary{padding-block:12px}
+.board{grid-template-columns:1fr;overflow:visible}.board section:not(:has(.ticket)){display:none}
+.wide-only,.filters:not([data-open])~.list-head .aside{display:none}
+}

@@ -6,7 +6,7 @@ import type { Range } from "../../lib/jobs/query";
 import { toRequirements, type Requirement } from "../../lib/jobs/requirements";
 import { DAILY, MIN_TODAY, pickToday, sentToday } from "../../lib/jobs/today";
 import type { Job, Status } from "../../lib/jobs/types";
-import { payText, plural, type Application, type Patch } from "./data";
+import { payText, plural, useOpenOffer, type Application, type Patch } from "./data";
 import Detail, { applyLink, dropLabel, webLink } from "./detail";
 import DiscardButton from "./discard";
 import { Score } from "./offers";
@@ -16,7 +16,8 @@ type Props = { jobs: Job[]; range: Range; loading: boolean; applications: Record
 type Undo = { job: Job; text: string; patch: Patch };
 
 export default function Today({ jobs, range, loading, applications, update, goToOffers }: Props) {
-  const [openId, setOpenId] = useState<string | null>(null), [undo, setUndo] = useState<Undo | null>(null);
+  const [openId, setOpenId] = useOpenOffer();
+  const [undo, setUndo] = useState<Undo | null>(null);
   const picks = pickToday(jobs, range, applications), sent = sentToday(jobs, applications), open = jobs.find((job) => job.id === openId);
   async function change(job: Job, patch: Patch, text: string, back: Patch) {
     setUndo(null);
@@ -26,7 +27,7 @@ export default function Today({ jobs, range, loading, applications, update, goTo
   if (loading && !jobs.length) return <div className="placeholder">Cargando ofertas…</div>;
   return <>
     {undo && <p className="notice" role="status">{undo.text} <button className="link-button" onClick={() => { setUndo(null); void update(undo.job, undo.patch); }}>Deshacer</button></p>}
-    {picks.length > 0 && <p className="today-lead">{sent ? `Hoy llevas ${plural(sent, "solicitada", "solicitadas")} de ${DAILY}.` : "Primero, las que marcaste como «Interesado»; después, las que mejor encajan contigo."} Tras cada búsqueda se crean solos el CV y la carta que falten; «Preparar solicitud» te deja el CV, la carta y el enlace en una pantalla. Enviarla es cosa tuya.</p>}
+    {picks.length > 0 && <p className="today-lead">{sent ? `Hoy llevas ${plural(sent, "solicitada", "solicitadas")} de ${DAILY}.` : "Primero, las que marcaste como «Interesado»; después, las que mejor encajan contigo."}<span className="wide-only"> Tras cada búsqueda se crean solos el CV y la carta que falten; «Preparar solicitud» te deja el CV, la carta y el enlace en una pantalla. Enviarla es cosa tuya.</span></p>}
     {picks.map((job) => <Card key={job.id} job={job} onOpen={() => setOpenId(job.id)}
       onSent={() => void change(job, { status: "Aplicado" }, `«${job.title}» está en Candidaturas.`, { status: job.status as Status })}
       onDiscard={(reason) => void change(job, { archived: true, reason }, `«${job.title}» está en Archivadas.${reason ? " Las parecidas bajan puestos." : ""}`, { archived: false })} />)}

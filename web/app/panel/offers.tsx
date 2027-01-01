@@ -3,7 +3,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { countBy, listed, MAX_YEARS, NO_FILTERS, queryJobs, sliderYears, toCsv, type Filters, type Range, type Sort, type View } from "../../lib/jobs/query";
 import type { Discard } from "../../lib/jobs/discards";
 import { STATUSES, type Job } from "../../lib/jobs/types";
-import { day, payText, plural, type Application, type Patch } from "./data";
+import { day, payText, plural, useOpenOffer, type Application, type Patch } from "./data";
 import Detail, { dropLabel } from "./detail";
 import YearsFilter from "./years";
 
@@ -13,7 +13,7 @@ const STEP = 50;
 export default function Offers({ view, jobs, range, loading, checking, onOpen, applications, update, onInternships, search = "" }: Props) {
   const [filters, setFilters] = useState<Filters>({ ...NO_FILTERS, search, sort: view === "active" ? "score" : "recent" });
   const [showFilters, setShowFilters] = useState(false); // En móvil los filtros van plegados para que se vean las ofertas.
-  const [limit, setLimit] = useState(STEP), [selectedId, setSelectedId] = useState<string | null>(null);
+  const [limit, setLimit] = useState(STEP), [selectedId, setSelectedId] = useOpenOffer();
   const list = useRef<HTMLUListElement>(null), more = useRef<HTMLButtonElement>(null);
   const deferred = useDeferredValue(filters);
   const { years, unknownYears, low } = deferred;
@@ -43,6 +43,13 @@ export default function Offers({ view, jobs, range, loading, checking, onOpen, a
     return () => observer.disconnect();
   }, [found, limit]);
 
+  // Al cerrar una oferta, con «Volver» o con el botón atrás, se vuelve a su sitio en la lista.
+  const last = useRef<string | null>(null);
+  useEffect(() => {
+    const id = last.current; last.current = selectedId;
+    if (id && !selectedId) setTimeout(() => list.current?.querySelector<HTMLElement>(`[data-id="${id}"]`)?.focus());
+  }, [selectedId]);
+
   function move(event: React.KeyboardEvent) {
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (!step) return;
@@ -63,6 +70,8 @@ export default function Offers({ view, jobs, range, loading, checking, onOpen, a
     if (!(await update(job, { archived: !job.archived, reason }))) setSelectedId(job.id);
   }
 
+  const aside = found.length ? "link-button aside" : "link-button";
+
   return <div className={selected ? "offers has-selection" : "offers"}>
     <div className="filters" role="search" data-open={showFilters || undefined}>
       <input type="search" aria-label="Buscar" placeholder="Puesto, empresa, ciudad o tecnología" value={filters.search} onChange={(e) => set({ search: e.target.value })} />
@@ -78,10 +87,10 @@ export default function Offers({ view, jobs, range, loading, checking, onOpen, a
       <span aria-live="polite">{loading && !pool.length ? "Cargando ofertas…" : plural(found.length, "oferta", "ofertas")}</span>
       {checking && view === "active" && <small className="muted">Comprobando si siguen abiertas…</small>}
       {filtered && <button className="link-button" onClick={clear}>Quitar filtros</button>}
-      {extra.low > 0 && <button className="link-button" onClick={() => set({ low: !filters.low })}>{filters.low ? "Ocultar" : "Ver también"} las de encaje bajo ({extra.low.toLocaleString("es-ES")})</button>}
-      {extra.internships > 0 && <button className="link-button" onClick={() => onInternships(range.internships === false)}>{range.internships === false ? "Ver también" : "Ocultar"} prácticas ({extra.internships.toLocaleString("es-ES")})</button>}
+      {extra.low > 0 && <button className={aside} onClick={() => set({ low: !filters.low })}>{filters.low ? "Ocultar" : "Ver también"} las de encaje bajo ({extra.low.toLocaleString("es-ES")})</button>}
+      {extra.internships > 0 && <button className={aside} onClick={() => onInternships(range.internships === false)}>{range.internships === false ? "Ver también" : "Ocultar"} prácticas ({extra.internships.toLocaleString("es-ES")})</button>}
       <Choice label="Ordenar" value={filters.sort} onChange={(sort) => set({ sort: sort as Sort })} options={[...(view === "unanalyzed" ? [] : [["score", "Mejor encaje"] as Option]), ["recent", "Más recientes"], ["salary", "Mayor salario"]]} />
-      <button className="link-button" onClick={download} disabled={!found.length}>Descargar CSV</button>
+      <button className={aside} onClick={download} disabled={!found.length}>Descargar CSV</button>
     </div>
     <div className="split">
       <ul className="offer-list" ref={list} onKeyDown={move}>
@@ -95,7 +104,7 @@ export default function Offers({ view, jobs, range, loading, checking, onOpen, a
         {!found.length && !loading && <li className="empty-list">{byYears ? <>Ninguna oferta entra en la experiencia elegida. Amplíala con el control «Experiencia»{unknownYears ? "" : " o incluye las que no lo dicen"}. {filtered && <button className="link-button" onClick={clear}>Quitar filtros</button>}</> : extra.low > 0 && !filters.low ? "Las que hay encajan poco contigo. Puedes verlas con el botón «Ver también las de encaje bajo»." : filtered ? <>Ninguna oferta cumple estos filtros. <button className="link-button" onClick={clear}>Quitar filtros</button></> : view === "unanalyzed" ? "No queda ninguna oferta por analizar." : view === "archived" ? "No tienes ofertas archivadas." : "No hay ofertas disponibles ahora mismo. Lanza una búsqueda desde Búsquedas, o baja el salario mínimo en Configuración."}</li>}
       </ul>
       <div className="detail">{selected
-        ? <Detail key={selected.id} job={selected} application={applications[selected.id]} onClose={() => { const id = selected.id; setSelectedId(null); setTimeout(() => list.current?.querySelector<HTMLElement>(`[data-id="${id}"]`)?.focus()); }} onUpdate={(patch) => update(selected, patch)} onArchive={(reason) => archive(selected, reason)} />
+        ? <Detail key={selected.id} job={selected} application={applications[selected.id]} onClose={() => setSelectedId(null)} onUpdate={(patch) => update(selected, patch)} onArchive={(reason) => archive(selected, reason)} />
         : <p className="detail-empty">Elige una oferta para leerla aquí. Con las flechas ↑ y ↓ pasas de una a otra.</p>}</div>
     </div>
   </div>;
