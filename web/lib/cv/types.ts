@@ -45,7 +45,13 @@ export const extractedCvSchema = z.object({
   skills: z.array(z.object({ category: z.string(), items: z.array(z.string()) })),
   projects: z.array(z.object({ name: z.string(), description: z.string() })),
 });
-export const repoTextsSchema = z.object({ repos: z.array(z.object({ name: z.string(), description: z.string() })) });
+export const repoTextsSchema = z.object({ repos: z.array(z.object({ name: z.string(), description: z.string(), tech: z.array(z.string()).optional() })) });
+/** Si ese repositorio ya figura entre los proyectos del CV. */
+export const inCv = (projects: { id: string; name: string }[], name: string) => {
+  const repo = name.toLowerCase();
+  return projects.some((p) => p.name.toLowerCase() === repo || p.id.toLowerCase() === `gh-${repo}`);
+};
+
 export const languageSchema = z.enum(["es", "en"]);
 export const docKindSchema = z.enum(["cv", "cover_letter"]);
 
