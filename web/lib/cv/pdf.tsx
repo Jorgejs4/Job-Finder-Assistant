@@ -26,60 +26,71 @@ const s = StyleSheet.create({
   paragraph: { marginBottom: 10, fontSize: 10.5, lineHeight: 1.6 },
 });
 
+export const DESIGNS = ["clasico", "compacto", "sobrio"] as const;
+export type Design = (typeof DESIGNS)[number];
+/** Cambios sobre el diseño clásico. El sobrio va sin color ni foto, para filtros automáticos. */
+const DARK = "#111827";
+const DESIGN: Record<Design, Partial<Record<keyof typeof s, object>>> = {
+  clasico: {},
+  compacto: { page: { fontSize: 8.5, lineHeight: 1.3, paddingVertical: 24, paddingHorizontal: 30 }, name: { fontSize: 16 }, title: { fontSize: 9, marginTop: 7, marginBottom: 3 }, item: { marginBottom: 4 }, bullet: { marginTop: 0 } },
+  sobrio: { header: { borderBottomColor: DARK, justifyContent: "center", textAlign: "center" }, title: { color: DARK, borderBottomColor: DARK } },
+};
+
 const LABELS = {
   es: { summary: "Perfil profesional", experience: "Experiencia laboral", education: "Formación", skills: "Habilidades", projects: "Proyectos relevantes", closing: "Atentamente,", locale: "es-ES" },
   en: { summary: "Professional summary", experience: "Work experience", education: "Education", skills: "Skills", projects: "Projects", closing: "Kind regards,", locale: "en-GB" },
 } as const;
 
-const Title = ({ children }: { children: ReactNode }) => <Text style={s.title} minPresenceAhead={40}>{children}</Text>;
 
-function Header({ base, photo }: { base: Pick<BaseCv, "name" | "contact">; photo?: Uint8Array | null }) {
+function Header({ base, photo, st = s }: { base: Pick<BaseCv, "name" | "contact">; photo?: Uint8Array | null; st?: typeof s }) {
   return (
-    <View style={s.header}>
-      <View style={s.grow}>
-        <Text style={s.name}>{base.name}</Text>
-        {base.contact ? <Text style={[s.muted, { marginTop: 4 }]}>{base.contact}</Text> : null}
+    <View style={st.header}>
+      <View style={st.grow}>
+        <Text style={st.name}>{base.name}</Text>
+        {base.contact ? <Text style={[st.muted, { marginTop: 4 }]}>{base.contact}</Text> : null}
       </View>
-      {photo ? <Image style={s.photo} src={{ data: Buffer.from(photo), format: photo[0] === 0x89 ? "png" : "jpg" }} /> : null}
+      {photo ? <Image style={st.photo} src={{ data: Buffer.from(photo), format: photo[0] === 0x89 ? "png" : "jpg" }} /> : null}
     </View>
   );
 }
 
-function CvDocument({ cv, language, photo }: { cv: CvContent; language: Language; photo: Uint8Array | null }) {
+function CvDocument({ cv, language, photo, design }: { cv: CvContent; language: Language; photo: Uint8Array | null; design: Design }) {
   const label = LABELS[language];
+  const st = Object.fromEntries(Object.entries(s).map(([key, style]) => [key, { ...style, ...DESIGN[design][key as keyof typeof s] }])) as typeof s;
+  const Title = ({ children }: { children: ReactNode }) => <Text style={st.title} minPresenceAhead={40}>{children}</Text>;
   return (
     <Document title={`CV ${cv.name}`} author={cv.name} language={language}>
-      <Page size="A4" style={s.page}>
-        <Header base={cv} photo={photo} />
+      <Page size="A4" style={st.page}>
+        <Header base={cv} photo={design === "sobrio" ? null : photo} st={st} />
         {cv.summary ? <><Title>{label.summary}</Title><Text>{cv.summary}</Text></> : null}
         {cv.experience.length ? <Title>{label.experience}</Title> : null}
         {cv.experience.map((e) => (
-          <View key={e.id} style={s.item}>
-            <View style={s.row} minPresenceAhead={30}>
-              <Text style={[s.strong, s.grow]}>{e.role}</Text>
-              <Text style={s.muted}>{e.period}</Text>
+          <View key={e.id} style={st.item}>
+            <View style={st.row} minPresenceAhead={30}>
+              <Text style={[st.strong, st.grow]}>{e.role}</Text>
+              <Text style={st.muted}>{e.period}</Text>
             </View>
-            {e.company ? <Text style={s.muted}>{e.company}</Text> : null}
+            {e.company ? <Text style={st.muted}>{e.company}</Text> : null}
             {e.bullets.map((b, i) => (
-              <View key={i} style={s.bullet} wrap={false}><Text style={s.dot}>•</Text><Text style={s.grow}>{b}</Text></View>
+              <View key={i} style={st.bullet} wrap={false}><Text style={st.dot}>•</Text><Text style={st.grow}>{b}</Text></View>
             ))}
           </View>
         ))}
         {cv.skills.length ? <Title>{label.skills}</Title> : null}
         {cv.skills.map((g, i) => (
           <Text key={i} style={{ marginBottom: 2 }}>
-            {g.category ? <Text style={s.strong}>{g.category}: </Text> : null}{g.items.join(", ")}
+            {g.category ? <Text style={st.strong}>{g.category}: </Text> : null}{g.items.join(", ")}
           </Text>
         ))}
         {cv.projects.length ? <Title>{label.projects}</Title> : null}
         {cv.projects.map((p) => (
-          <View key={p.id} style={s.item}><Text style={s.strong} minPresenceAhead={20}>{p.name}</Text>{p.description ? <Text>{p.description}</Text> : null}</View>
+          <View key={p.id} style={st.item}><Text style={st.strong} minPresenceAhead={20}>{p.name}</Text>{p.description ? <Text>{p.description}</Text> : null}</View>
         ))}
         {cv.education.length ? <Title>{label.education}</Title> : null}
         {cv.education.map((e) => (
-          <View key={e.id} style={s.item} wrap={false}>
-            <View style={s.row}><Text style={[s.strong, s.grow]}>{e.degree}</Text><Text style={s.muted}>{e.year}</Text></View>
-            {e.institution ? <Text style={s.muted}>{e.institution}</Text> : null}
+          <View key={e.id} style={st.item} wrap={false}>
+            <View style={st.row}><Text style={[st.strong, st.grow]}>{e.degree}</Text><Text style={st.muted}>{e.year}</Text></View>
+            {e.institution ? <Text style={st.muted}>{e.institution}</Text> : null}
           </View>
         ))}
       </Page>
@@ -87,8 +98,8 @@ function CvDocument({ cv, language, photo }: { cv: CvContent; language: Language
   );
 }
 
-export const renderCvPdf = (cv: CvContent, language: Language, photo: Uint8Array | null): Promise<Buffer> =>
-  renderToBuffer(<CvDocument cv={cv} language={language} photo={photo} />);
+export const renderCvPdf = (cv: CvContent, language: Language, photo: Uint8Array | null, design: Design = "clasico"): Promise<Buffer> =>
+  renderToBuffer(<CvDocument cv={cv} language={language} photo={photo} design={design} />);
 
 export function renderLetterPdf(letter: LetterContent, base: BaseCv, job: StudioJob, language: Language): Promise<Buffer> {
   const label = LABELS[language];

@@ -1,6 +1,8 @@
 /** Crea el PDF de una versión guardada y lo descarga. */
 export async function downloadPdf(documentId: string) {
-  const response = await fetch(`/api/documents/${documentId}/pdf`);
+  // El diseño elegido en el Estudio vale también al solicitar. La carta lo ignora.
+  const design = localStorage.getItem("cv-design");
+  const response = await fetch(`/api/documents/${documentId}/pdf${design ? `?design=${design}` : ""}`);
   if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || "No se pudo crear el PDF.");
   const link = document.createElement("a");
   link.href = URL.createObjectURL(await response.blob());
