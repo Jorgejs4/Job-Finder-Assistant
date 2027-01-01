@@ -61,6 +61,19 @@ Como mucho una vez al día, después de una búsqueda, el buscador te envía las
 
 Lo que eliges se guarda en `user_profiles.preferences.notify` (`telegram_chat` y `min_score`, 80 por defecto).
 
+## Respuestas en Gmail
+
+En «Candidaturas», **Buscar respuestas en Gmail** busca correos de las empresas a las que te has apuntado y propone pasar la candidatura a Entrevista, Oferta o Rechazado. No cambia nada sin que lo confirmes. Pide el permiso `gmail.readonly` desde el navegador: el correo no pasa por el servidor ni se guarda.
+
+En [Google Cloud Console](https://console.cloud.google.com/), en el mismo proyecto que usa Supabase para entrar con Google:
+
+1. **APIs y servicios > Biblioteca**: activa **Gmail API**.
+2. **Google Auth Platform > Clientes**: en el cliente web, añade `https://jobfinderassistant.vercel.app` a **Orígenes de JavaScript autorizados** y copia el ID de cliente.
+3. **Google Auth Platform > Público**: si la app está «En pruebas», añade tu correo como usuario de prueba. Google pedirá el permiso de nuevo cada 7 días.
+4. En Vercel, crea `NEXT_PUBLIC_GOOGLE_CLIENT_ID` con ese ID y vuelve a desplegar.
+
+Al dar el permiso, Google avisa de que no ha verificado la app. Para uso personal (menos de 100 usuarios) no hace falta verificarla.
+
 ## Vistas previas en Vercel
 
 Con el repositorio privado y el plan Hobby, Vercel solo publica commits firmados por la cuenta dueña del proyecto (`Jorgejs4`). Si una vista previa sale como `Blocked`, revisa la firma de este repositorio con `git config user.name` y `git config user.email`: el correo debe pertenecer a esa cuenta de GitHub.
