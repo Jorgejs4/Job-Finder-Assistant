@@ -32,8 +32,10 @@ type ApiRepo = { name: string; description: string | null; language: string | nu
 export async function proposeRepos(repo: StudioRepo, generate: Generate, username: unknown, limit: number, fetcher: typeof fetch = fetch): Promise<{ username: string; repos: RepoProposal[] }> {
   const cv = (await repo.getBase("draft") ?? await repo.getBase("confirmed"))?.content;
   if (!cv) throw new StudioError("Crea primero tu CV.", 409, "base_cv_required");
-  const user = (typeof username === "string" && username.trim()) || githubUser(cv);
-  if (!USER.test(user)) throw new StudioError("Escribe tu usuario de GitHub (solo el nombre, sin enlace).", 400, "github_user");
+  const typed = typeof username === "string" ? username.trim() : "";
+  // Vale el usuario, «@usuario» o el enlace al perfil.
+  const user = typed ? LINK.exec(typed)?.[1] ?? typed.replace(/^@/, "") : githubUser(cv);
+  if (!USER.test(user)) throw new StudioError("Escribe tu usuario de GitHub o el enlace a tu perfil.", 400, "github_user");
 
   const list = await github(fetcher, `users/${user}/repos?type=owner&sort=pushed&per_page=100`);
   if (!list.ok) throw new StudioError("Ese usuario de GitHub no existe.", 404, "not_found");

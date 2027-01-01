@@ -24,6 +24,8 @@ describe("repositorios de GitHub", () => {
     const generate = vi.fn().mockResolvedValue({ repos: [{ name: "api", description: "Una API" }, { name: "medias", description: "" }, { name: "inventado", description: "no" }] });
     const result = await proposeRepos(repo, generate, "", 50, fetcher as unknown as typeof fetch);
     expect(result.repos.map((r) => [r.id, r.description])).toEqual([["gh-api", "Una API"]]);
+    for (const typed of [" @lucia ", "https://github.com/lucia/", "github.com/lucia?tab=repositories"])
+      expect((await proposeRepos(repo, generate, typed, 50, fetcher as unknown as typeof fetch)).username).toBe("lucia");
     await expect(proposeRepos(repo, generate, "a/../b", 50, fetcher as unknown as typeof fetch)).rejects.toMatchObject({ status: 400 });
   });
 

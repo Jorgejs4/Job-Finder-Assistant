@@ -20,7 +20,7 @@ export default function GithubRepos({ initialUser, full, onAdd }: { initialUser:
   };
 
   return <div className="cv-item">
-    <TextField label="Usuario de GitHub (si ya está en tu CV, déjalo vacío)" value={username} onChange={setUsername} />
+    <TextField label="Usuario o enlace de GitHub (si ya está en tu CV, déjalo vacío)" value={username} onChange={setUsername} />
     <button type="button" className="button secondary" disabled={busy} onClick={search}>{busy ? "Leyendo tus repos…" : "Buscar repos públicos"}</button>
     {error && <p className="error" role="alert">{error}</p>}
     {repos && <p className="muted" role="status">{repos.length ? "Añade solo los que quieras enseñar. Cada CV usará como mucho 3, los que encajen con la oferta." : "No hay repos nuevos con información suficiente."}</p>}
