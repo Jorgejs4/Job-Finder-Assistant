@@ -49,6 +49,7 @@ results/*
 # Next.js frontend
 web/node_modules/
 web/.next/
+web/qa/out/
 web/.env.local
 
 web/*.tsbuildinfo

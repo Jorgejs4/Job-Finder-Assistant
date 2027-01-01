@@ -44,3 +44,40 @@ jobs:
       - run: npx tsc --noEmit
       - run: npx vitest run
       - run: npx next build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: http://localhost:54321
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: x
+          NEXT_PUBLIC_GOOGLE_CLIENT_ID: fake.apps.googleusercontent.com
+          CV_STUDIO_ALLOWED_EMAILS: prueba@example.com
+      - run: npm i --no-save playwright && npx playwright install --with-deps chromium
+      - run: npm run qa
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: http://localhost:54321
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: x
+          NEXT_PUBLIC_GOOGLE_CLIENT_ID: fake.apps.googleusercontent.com
+          CV_STUDIO_ALLOWED_EMAILS: prueba@example.com
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capturas
+          path: web/qa/out
+
+  # Vercel a veces se salta un despliegue: en rojo si main no queda desplegado.
+  vercel:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [buscador, web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      statuses: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 20); do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/status" -q '[.statuses[] | select(.context == "Vercel").state][0]')
+            [ "$state" = success ] && exit 0
+            [ "$state" = failure ] && break
+            sleep 30
+          done
+          echo "::error::Vercel no ha desplegado $GITHUB_SHA (estado: ${state:-sin estado})"; exit 1

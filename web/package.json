@@ -6,7 +6,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "qa": "node qa/run.js"
   },
   "dependencies": {
     "@google/genai": "^3.12.0",
