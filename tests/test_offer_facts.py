@@ -6,7 +6,7 @@ import pytest
 
 from tests.test_area_and_texts import LINK, Portal, offer, rows
 from tests.test_offer_filters import Client, ago
-from utils.offer_facts import REPEATED_REASON, checked_years, clean_company, clean_location, clean_text, hourly_in_text, hourly_pay, stated_mode, stated_salary, stated_years
+from utils.offer_facts import REPEATED_REASON, checked_requirements, checked_years, clean_company, clean_location, clean_text, hourly_in_text, hourly_pay, stated_amount, stated_mode, stated_salary, stated_years
 from utils.tenant_repository import Job, TenantRepository
 from utils.workflow_config import WorkflowConfig
 from worker.tenant_worker import TenantWorker, analyze_job
@@ -174,6 +174,20 @@ def test_years_the_offer_does_not_give_are_not_made_up():
     assert checked_years("De 3 a 5 años de experiencia.", 4) == 3
     assert checked_years("Between 3 and 5 years of experience.", 5) == 3
     assert checked_years("3-5 years", 3) == 3
-    for text in ("Mínimo un año en soporte", "At least 2+ years", "Cinco (5) años", "Experiencia mínima: 2", "3-year track record"):
-        assert checked_years(text, 2) == 2, text
+    for text, years in (("At least 2+ years", 2), ("Cinco (5) años", 5), ("Experiencia mínima: 2", 2), ("3-year track record", 3), ("Tienes 5 o más años en preventa", 5), ("two to four years of Java", 2)):
+        assert checked_years(text, years) == years, text
     assert checked_years("Puesto junior", 0) == 0
+    assert checked_years("Mínimo un año en soporte", 1) == 1
+    # La edad de la empresa o un «Senior» en el plan de carrera no son años que pida la oferta.
+    assert checked_years("Admin\nCon más de 30 años de experiencia ofreciendo servicios.", 2) is None
+    assert checked_years("Dev\nA twenty-five-year-old company.", 5) is None
+    assert checked_years("Dev\nGrowth path → Senior Dev → Lead", 2) is None
+
+
+def test_what_the_ai_says_is_checked_against_the_offer():
+    text = "Dev\nAt least 3 years of Java. Salario 30.000 € - 36.000 €"
+    asked = [{"text": "3 años de Java"}, {"text": "5+ años de experiencia"}, {"text": "Java"}]
+    assert checked_requirements(text, asked) == [asked[0], asked[2]]
+    assert checked_requirements("10 años, al menos 2 de ellos gestionando", [{"text": "2 años gestionando"}])
+    assert stated_amount(text, 33000) and stated_amount("1.500 €/mes", 18000) and stated_amount("45k EUR", 45000)
+    assert not stated_amount(text, 60000) and not stated_amount("$1,400/month", 16800)

@@ -151,6 +151,12 @@ def with_score(analysis: dict[str, Any]) -> dict[str, Any]:
     return {**analysis, "affinity": affinity, "match_score": score}
 
 
+def _checked(job: Job) -> dict[str, Any]:
+    """Lo guardado, verificado otra vez; si cae algún requisito, la nota se rehace."""
+    fresh = with_facts(job, job.analysis)
+    return with_score(fresh) if "affinity" in fresh and fresh.get("requirements") != job.analysis.get("requirements") else fresh
+
+
 def _plain(text: str) -> str:
     return " ".join(re.findall(r"[^\W_]+", text.casefold()))
 
@@ -309,7 +315,7 @@ class TenantWorker:
         for job in self.saved.values():
             if job.archived or not is_available(job):
                 continue  # Si vuelve a salir, entrará ya limpia.
-            fresh = {"description": clean_text(job.description), "analysis": with_facts(job, job.analysis) if job.analysis else job.analysis}
+            fresh = {"description": clean_text(job.description), "analysis": _checked(job) if job.analysis else job.analysis}
             if fresh["analysis"] and "estimated_salary" not in fresh["analysis"]:  # De cuando la ficha se pedía aparte.
                 fresh["analysis"] = {**fresh["analysis"], "details_pending": True}
             changes = {field: value for field, value in fresh.items() if value != getattr(job, field)}
