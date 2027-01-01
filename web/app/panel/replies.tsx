@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
+import { api, json } from "../../lib/api";
 import { askGmail, companyMails, loadGoogle } from "../../lib/gmail";
-import { propose, waitingReply, type Proposal } from "../../lib/jobs/replies";
+import { MAX_MAILS, mentions, propose, toSend, waitingReply, type Mail, type Proposal } from "../../lib/jobs/replies";
 import type { Job, Status } from "../../lib/jobs/types";
 import { day, plural, type Application, type Patch } from "./data";
 
@@ -23,13 +24,17 @@ export default function Replies({ jobs, applications, update }: Props) {
     setBusy(true); setError(""); setFound(null);
     try {
       const token = await askGmail(CLIENT_ID!);
-      const seen: string[] = JSON.parse(localStorage.getItem(DISMISSED) || "[]"), proposals: Proposal[] = [];
+      const seen: string[] = JSON.parse(localStorage.getItem(DISMISSED) || "[]"), candidates: { job: Job; mails: Mail[] }[] = [];
       // De una en una: Gmail limita las peticiones por segundo.
       for (const job of waiting) {
         const since = Date.parse(applications[job.id]?.since || "") || Date.now() - MONTHS_3;
-        const proposal = propose(job, (await companyMails(token, job.company, since)).filter((mail) => !seen.includes(`${job.id}:${mail.id}`)));
-        if (proposal) proposals.push(proposal);
+        const mails = (await companyMails(token, job.company, since)).filter((mail) => !seen.includes(`${job.id}:${mail.id}`) && mentions(job, mail));
+        if (mails.length) candidates.push({ job, mails: mails.sort((a, b) => b.date - a.date).slice(0, 3) });
       }
+      // Una sola llamada a Gemini por búsqueda.
+      const send = candidates.flatMap(({ job, mails }) => mails.map((mail) => toSend(job, mail))).slice(0, MAX_MAILS);
+      const { statuses } = send.length ? await api<{ statuses: Record<string, Status | null> }>("/api/replies", json("POST", { mails: send })) : { statuses: {} };
+      const proposals = candidates.map(({ job, mails }) => propose(job, mails, statuses)).filter((item) => item !== null);
       setFound(proposals);
     } catch (e) { setError((e as Error).message); }
     setBusy(false);
@@ -43,7 +48,7 @@ export default function Replies({ jobs, applications, update }: Props) {
 
   return <section className="cv-panel settings-form" aria-label="Respuestas en Gmail">
     <div className="actions"><button className="button secondary" disabled={!ready || busy} onClick={() => void search()}>{busy ? "Leyendo tu correo…" : "Buscar respuestas en Gmail"}</button></div>
-    <p className="muted">Solo lee. El correo se revisa en este dispositivo y no se guarda. Tú decides cada cambio.</p>
+    <p className="muted">Solo lee. De los correos que nombran a tus empresas, un extracto se envía a Gemini para clasificarlo; no se guarda. Tú decides cada cambio.</p>
     {error && <p className="error" role="alert">{error}</p>}
     {found && !found.length && <p role="status">No hay respuestas nuevas de {plural(waiting.length, "empresa", "empresas")}.</p>}
     {found?.map((item) => <article key={key(item)} aria-label={item.job.title}>
