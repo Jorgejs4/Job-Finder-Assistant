@@ -42,7 +42,7 @@ SETTINGS = WorkflowConfig(reanalyze=True)
 
 
 def make_job(analysis):
-    job = Job(id="j1", title="Backend", company="Acme", description="Python", canonical_url="https://x.test/1", analysis=analysis)
+    job = Job(id="j1", title="Backend", company="Acme", description="Python, 2 años", canonical_url="https://x.test/1", analysis=analysis)
     job.content_hash = _hash({"title": job.title, "company": job.company, "description": job.description, "url": job.canonical_url})
     return job
 
