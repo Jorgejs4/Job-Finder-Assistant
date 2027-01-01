@@ -60,7 +60,7 @@ export default function Dashboard({ email, initialTab }: { email: string; initia
     {(tab === "active" || tab === "unanalyzed" || tab === "archived") && <Offers key={tab} view={tab} range={range} checking={checking} onOpen={setOpened} onInternships={(show) => void setInternships(show)} search={search} {...shared} />}
     {tab === "today" && (pending || <Today range={range} {...shared} goToOffers={() => open("active")} />)}
     {tab === "applications" && <Board {...shared} goToOffers={() => open("active")} />}
-    {tab === "stats" && <Stats jobs={jobs} skills={panel?.skills ?? null} loading={loading} />}
+    {tab === "stats" && <Stats jobs={jobs} skills={panel?.skills ?? null} applications={panel?.applications ?? {}} loading={loading} />}
     {tab === "learn" && <Learn onOffers={(words) => open("active", words)} />}
     {tab === "runs" && (pending || <Runs runs={panel!.runs} schedule={panel!.schedule} busy={busy} onSearch={() => launch("search")} />)}
     {tab === "settings" && (pending || <Settings workflow={panel!.workflow} schedule={panel!.schedule} busy={busy} onSaved={(workflow, schedule) => setPanel((p) => p && { ...p, workflow, schedule })} onRefilter={() => refilter(false)} onReanalyze={() => launch("reanalyze")} />)}

@@ -9,7 +9,7 @@ import { isActive, mergeRuns, type Progress } from "../../lib/jobs/runs";
 import { isStale, toCheck, type Range } from "../../lib/jobs/query";
 import type { Job, Status } from "../../lib/jobs/types";
 
-export type Application = { since?: string | null; interview_at?: string | null; followed_at?: string | null };
+export type Application = { since?: string | null; interview_at?: string | null; followed_at?: string | null; applied_at?: string | null; /** Puesto de los que buscas al que corresponde. */ role?: string };
 export type Patch = { status?: Status; archived?: boolean; /** Por qué la descartas. */ reason?: Discard; interview_at?: string | null; followed?: true };
 export type Run = { id: string; status: string; started_at: string; finished_at: string | null; stats: { found?: number; cached?: number; analyzed?: number; new?: number; progress?: Progress } | null; errors: unknown[] | null };
 export type Schedule = { next_run_at: string; enabled: boolean } | null;
