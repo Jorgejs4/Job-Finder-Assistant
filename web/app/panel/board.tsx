@@ -1,8 +1,7 @@
 "use client";
-import { useState } from "react";
 import { isDue, REMINDER_DAYS, waitingDays } from "../../lib/jobs/query";
 import { STATUSES, type Job, type Status } from "../../lib/jobs/types";
-import { day, plural, type Application, type Patch } from "./data";
+import { day, plural, useOpenOffer, type Application, type Patch } from "./data";
 import Detail from "./detail";
 import { Choice } from "./offers";
 import Replies from "./replies";
@@ -10,7 +9,7 @@ import Replies from "./replies";
 type Props = { jobs: Job[]; loading: boolean; applications: Record<string, Application>; update: (job: Job, patch: Patch) => Promise<boolean>; goToOffers: () => void };
 
 export default function Board({ jobs, loading, applications, update, goToOffers }: Props) {
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useOpenOffer();
   const mine = jobs.filter((job) => job.status !== "Nuevo" && !job.archived), open = mine.find((job) => job.id === openId);
   const waiting = (job: Job) => waitingDays(job.status, applications[job.id]);
   const late = mine.filter((job) => isDue(waiting(job)));

@@ -26,7 +26,13 @@ export default function Dashboard({ email, initialTab }: { email: string; initia
   const feedback = useRef<HTMLDivElement>(null), [answered, setAnswered] = useState(0);
   useEffect(() => { if (answered) feedback.current?.scrollIntoView({ block: "nearest" }); }, [answered]);
 
-  function open(next: Tab, words = "") { setTab(next); setSearch(words); setMessage(""); setError(""); setPlan(null); setPasting(false); window.history.replaceState(null, "", next === "active" ? "/" : `/?tab=${next}`); }
+  function open(next: Tab, words = "") { setTab(next); setSearch(words); setMessage(""); setError(""); setPlan(null); setPasting(false); if (next !== tab) window.history.pushState(null, "", next === "active" ? "/" : `/?tab=${next}`); }
+  // El botón atrás vuelve a la pestaña anterior.
+  useEffect(() => {
+    const back = () => { const name = new URLSearchParams(window.location.search).get("tab"); setTab(isTab(name) ? name : "active"); setSearch(""); setMessage(""); setError(""); setPlan(null); setPasting(false); };
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, [setError]);
   async function run<T>(task: () => Promise<T>, done: (result: T) => void) {
     setBusy(true); setMessage(""); setError("");
     try { done(await task()); } catch (e) { setError((e as Error).message); }

@@ -15,6 +15,23 @@ export type Run = { id: string; status: string; started_at: string; finished_at:
 export type Schedule = { next_run_at: string; enabled: boolean } | null;
 export type Panel = { workflow: Record<string, unknown>; applications: Record<string, Application>; internships: boolean; schedule: Schedule; runs: Run[]; skills: string[] | null };
 
+/** La oferta abierta va en el historial: el botón atrás del móvil la cierra en vez de salir de la app. */
+export function useOpenOffer() {
+  const saved = () => (typeof window === "undefined" ? null : (window.history.state?.offer as string | undefined) ?? null);
+  const [id, setId] = useState<string | null>(saved);
+  useEffect(() => {
+    const back = () => setId(saved());
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, []);
+  const open = useCallback((next: string | null) => {
+    if (next) { window.history[saved() ? "replaceState" : "pushState"]({ offer: next }, ""); setId(next); }
+    else if (saved()) window.history.back();
+    else setId(null);
+  }, []);
+  return [id, open] as const;
+}
+
 const MAX_CHECKS = 60;
 const POLL_ACTIVE_MS = 5_000, POLL_IDLE_MS = 60_000;
 
