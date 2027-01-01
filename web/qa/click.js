@@ -55,6 +55,9 @@ for(const [name,vp] of Object.entries(VPS)){ const {page:p,errors,log}=await ope
   await T('ya les he escrito',async()=>{await btn('Ya les he escrito').click();await see('Les has escrito hoy')});
   await T('cambiar columna',async()=>{await p.locator('.ticket select').first().selectOption('Aplicado')});
   await T('abrir ficha',async()=>{await p.locator('.ticket > button').first().click();await btn('Volver a la lista').click()});
+  await go('/?tab=applications');
+  await T('respuestas de Gmail',async()=>{await btn('Buscar respuestas en Gmail').click();await btn('Pasar a Entrevista').click()});
+  await T('fecha de entrevista y calendario',async()=>{await p.locator('.ticket > button').first().click();await opened();await p.locator('article').getByLabel('Estado').selectOption('Entrevista');await p.getByLabel('Fecha de la entrevista').fill('2027-02-01T10:00');await p.getByLabel('Fecha de la entrevista').blur();await p.getByRole('link',{name:'Añadir al calendario'}).waitFor()});
   await go('/?tab=stats'); await T('periodo',async()=>{await p.getByLabel('Periodo').selectOption('30')});
   await go('/?tab=learn'); await T('habilidad lleva a ofertas',async()=>{await btn('Docker').click();await p.locator('h1',{hasText:'Mis ofertas'}).waitFor();if(await p.getByRole('searchbox').inputValue()!=='Docker')throw Error('sin búsqueda')});
   await go('/?tab=runs'); await T('avisos',async()=>{await p.getByText('1 aviso').click();await see('Gemini sin cuota')});
@@ -82,6 +85,7 @@ for(const [name,vp] of Object.entries(VPS)){ const {page:p,errors,log}=await ope
   await go('/mi-cv');
   await T('micv añadir y guardar',async()=>{await btn('Añadir experiencia').click();await p.getByLabel('Puesto').last().fill('X');await btn('Guardar borrador').click();await see('Borrador guardado')});
   await T('micv repos',async()=>{await btn('Buscar repos públicos').click();await btn('Añadir al CV').click()});
+  await T('micv tecnología del repo',async()=>{await btn('+ TypeScript').click();await btn('+ TypeScript').waitFor({state:'detached'})});
   await T('menú fuera del panel',async()=>{await go('/mi-cv');if(mobile)await btn('Menú').click();await p.locator('nav').getByText('Estadísticas').click();await p.locator('h1',{hasText:'Estadísticas'}).waitFor()});
   await T('cerrar sesión',async()=>{if(mobile)await btn('Menú').click();await Promise.all([p.waitForRequest(/logout/),btn('Cerrar sesión').click()])});
   const bad=[...res.filter(r=>r.startsWith('FALLO')),...new Set(errors),...log.filter(l=>l.includes('sin simular'))];
