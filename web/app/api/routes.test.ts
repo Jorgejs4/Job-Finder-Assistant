@@ -249,6 +249,7 @@ describe("Estudio de CV", () => {
   });
   it("una oferta que no existe da 404 en todo lo que usa Gemini, sin llamarlo", async () => {
     for (const path of ["answers", "summary", "company", "interview"]) expect((await call(`jobs/[id]/${path}`, "POST", {})).status, path).toBe(404);
+    expect((await call("jobs/[id]/interview", "POST", { question: "¿Qué es REST?", answer: "Un estilo" })).status).toBe(404);
     expect((await call("jobs/[id]/documents", "GET")).status).toBe(404);
     expect((await call("jobs/[id]/documents", "POST", { action: "generate", kind: "cv", language: "es" })).status).toBe(404);
     expect((await call("documents/[id]/pdf", "GET")).status).toBe(404);
