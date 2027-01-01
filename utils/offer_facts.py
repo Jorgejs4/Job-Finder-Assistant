@@ -149,6 +149,22 @@ def stated_years(text: str | None) -> int | None:
     return min(int(years.group()), 20) if years else None
 
 
+_YEARS = r"(?:años?|years?|yrs?|anos|ans|jahre)\b"
+_ANY_YEARS = re.compile(
+    rf"(?:\d|\b(?:uno?|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|one|two|three|four|five|six|seven|eight|nine|ten))"
+    rf"\s*\+?\)?[\s-]*{_YEARS}|\b(?:experiencia|experience)\b[^\n\d]{{0,25}}\d|\b(?:senior|sr)\b", re.IGNORECASE)
+_RANGE = re.compile(rf"(\d{{1,2}})\s*(?:{_YEARS})?\s*(?:-|–|—|\ba\b|\bto\b|\by\b|\band\b|\bo\b|\bor\b)\s*(\d{{1,2}})\s*\+?\s*{_YEARS}", re.IGNORECASE)
+
+
+def checked_years(text: str, years: int | None) -> int | None:
+    """Los años que deduce la IA: ninguno si la oferta no da cifra ni pide «senior», y el mínimo si da una horquilla."""
+    if not years:
+        return years  # 0 es «junior» o «sin experiencia».
+    if not _ANY_YEARS.search(text):
+        return None
+    return next((int(low) for low, high in _RANGE.findall(text) if int(low) < years <= int(high)), years)
+
+
 def stated_salary(text: str | None) -> tuple[int, int] | None:
     line = re.search(r"(?m)^Salario: (.+)$", (text or "")[:200])
     period = re.search(r"€.*/\s*(hora|día|mes|año)", line.group(1), re.IGNORECASE) if line else None
@@ -168,6 +184,8 @@ def with_facts(job: Any, analysis: dict[str, Any]) -> dict[str, Any]:
     years = stated_years(job.description)
     if years is not None:
         facts["required_experience"] = years
+    elif analysis.get("required_experience"):
+        facts["required_experience"] = checked_years(f"{job.title}\n{job.description or ''}", analysis["required_experience"])
     low, high = getattr(job, "salary_min", None), getattr(job, "salary_max", None)
     if low:
         facts.update(estimated_salary=round((low + max(high or low, low)) / 2), salary_is_estimate=False)

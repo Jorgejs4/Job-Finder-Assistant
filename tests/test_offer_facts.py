@@ -6,7 +6,7 @@ import pytest
 
 from tests.test_area_and_texts import LINK, Portal, offer, rows
 from tests.test_offer_filters import Client, ago
-from utils.offer_facts import REPEATED_REASON, clean_company, clean_location, clean_text, hourly_in_text, hourly_pay, stated_mode, stated_salary, stated_years
+from utils.offer_facts import REPEATED_REASON, checked_years, clean_company, clean_location, clean_text, hourly_in_text, hourly_pay, stated_mode, stated_salary, stated_years
 from utils.tenant_repository import Job, TenantRepository
 from utils.workflow_config import WorkflowConfig
 from worker.tenant_worker import TenantWorker, analyze_job
@@ -166,3 +166,14 @@ def test_offers_without_analysis_keep_their_hourly_pay():
     worker._load_saved()
     worker._keep_hourly_pay()
     assert TenantRepository(client, "u").list_jobs()[0].raw_data["shown_hourly_pay"] == {"min": 15, "max": 30, "currency": "€"}
+
+
+def test_years_the_offer_does_not_give_are_not_made_up():
+    assert checked_years("Product Engineer\nExperience as founder or similar role.", 5) is None
+    assert checked_years("Senior Developer\nBuild things.", 5) == 5
+    assert checked_years("De 3 a 5 años de experiencia.", 4) == 3
+    assert checked_years("Between 3 and 5 years of experience.", 5) == 3
+    assert checked_years("3-5 years", 3) == 3
+    for text in ("Mínimo un año en soporte", "At least 2+ years", "Cinco (5) años", "Experiencia mínima: 2", "3-year track record"):
+        assert checked_years(text, 2) == 2, text
+    assert checked_years("Puesto junior", 0) == 0
