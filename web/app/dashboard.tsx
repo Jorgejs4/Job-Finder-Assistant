@@ -5,6 +5,7 @@ import Board from "./panel/board";
 import { plural, usePanel, type Run } from "./panel/data";
 import Learn from "./panel/learn";
 import Offers from "./panel/offers";
+import PasteOffer from "./panel/paste";
 import RunProgress from "./panel/progress";
 import Runs from "./panel/runs";
 import Settings from "./panel/settings";
@@ -18,10 +19,10 @@ type Refilter = { archived: number; restored: number; reasons: { name: string; c
 export default function Dashboard({ email, initialTab }: { email: string; initialTab?: string }) {
   const [tab, setTab] = useState<Tab>(isTab(initialTab) ? initialTab : "active");
   const [message, setMessage] = useState(""), [busy, setBusy] = useState(false), [plan, setPlan] = useState<Refilter | null>(null);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(""), [pasting, setPasting] = useState(false);
   const { jobs, setInternships, panel, setPanel, active, addRun, finished, loading, checking, setOpened, range, error, setError, reload, update } = usePanel();
 
-  function open(next: Tab, words = "") { setTab(next); setSearch(words); setMessage(""); setError(""); setPlan(null); window.history.replaceState(null, "", next === "active" ? "/" : `/?tab=${next}`); }
+  function open(next: Tab, words = "") { setTab(next); setSearch(words); setMessage(""); setError(""); setPlan(null); setPasting(false); window.history.replaceState(null, "", next === "active" ? "/" : `/?tab=${next}`); }
   async function run<T>(task: () => Promise<T>, done: (result: T) => void) {
     setBusy(true); setMessage(""); setError("");
     try { done(await task()); } catch (e) { setError((e as Error).message); }
@@ -44,7 +45,11 @@ export default function Dashboard({ email, initialTab }: { email: string; initia
   const shared = { jobs, loading, applications: panel?.applications || {}, update };
   const pending = !panel && <div className="placeholder">{error ? "No se ha podido cargar." : "Cargando…"}</div>;
   return <Shell email={email} active={tab} onTab={open}>
-    <header className="topbar"><h1>{tabLabels[tab]}</h1>{tab === "active" && <button className="button secondary" disabled={busy || active || !panel} onClick={() => launch("search")}>{busy || active ? "Buscando…" : "Buscar ahora"}</button>}{tab === "unanalyzed" && <button className="button primary" disabled={busy || active} onClick={() => launch("reanalyze")}>Analizar ofertas</button>}</header>
+    <header className="topbar"><h1>{tabLabels[tab]}</h1>{tab === "active" && <div className="actions">
+      <button className="button secondary" aria-expanded={pasting} onClick={() => setPasting(!pasting)}>Pegar oferta</button>
+      <button className="button secondary" disabled={busy || active || !panel} onClick={() => launch("search")}>{busy || active ? "Buscando…" : "Buscar ahora"}</button>
+    </div>}{tab === "unanalyzed" && <button className="button primary" disabled={busy || active} onClick={() => launch("reanalyze")}>Analizar ofertas</button>}</header>
+    {tab === "active" && pasting && <PasteOffer onClose={() => setPasting(false)} />}
     <RunProgress run={panel?.runs.find((item) => isActive(item))} />
     {error && <p className="error" role="alert">{error} {!panel && <button className="link-button" onClick={() => void reload()}>Reintentar</button>}</p>}
     {message && <p className="notice" role="status">{message}</p>}
