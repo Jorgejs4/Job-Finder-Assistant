@@ -375,6 +375,11 @@ class TenantRepository:
     def list_runs(self) -> list[JobRun]:
         return [JobRun.model_validate(row) for row in self._execute_paged(self._query("job_runs"), "listar ejecuciones")]
 
+    def known_companies(self) -> list[tuple[str, str]]:
+        """Empresa y fuente de cada oferta guardada: de ahí salen las webs de empleo que mirar."""
+        rows = self._execute_paged(self._query("jobs").select("company,source"), "listar empresas")
+        return [(str(row.get("company") or ""), str(row.get("source") or "")) for row in rows]
+
     def last_searches(self) -> dict[str, str]:
         """Cuándo se completó por última vez cada consulta, según las búsquedas anteriores."""
         last: dict[str, str] = {}

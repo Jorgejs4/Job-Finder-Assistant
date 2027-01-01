@@ -10,7 +10,7 @@ import time
 import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from io import BytesIO
 from pathlib import PurePosixPath
 from typing import Any, Callable, Iterable
@@ -822,6 +822,7 @@ def _build(client: Any, user_id: str, settings: WorkflowConfig) -> TenantWorker:
     from scrapers.infojobs_scraper import InfoJobsScraper
     from scrapers.linkedin_scraper import LinkedInScraper
     from scrapers.remotive_scraper import RemotiveScraper
+    from scrapers.company_scraper import CompanyScraper, companies_due
     from scrapers.tecnobs_scraper import TecnoJobsScraper
     from scrapers.jooble_scraper import JoobleScraper
     from scrapers.getonbrd_scraper import GetOnBoardScraper
@@ -859,6 +860,7 @@ def _build(client: Any, user_id: str, settings: WorkflowConfig) -> TenantWorker:
     scraper_classes = [
         InfoJobsScraper, lambda: LinkedInScraper(last=repository.last_searches()), RemotiveScraper,
         TecnoJobsScraper, GetOnBoardScraper, lambda: HimalayasScraper(max_years=settings.max_offer_experience),
+        lambda: CompanyScraper(companies_due(repository.known_companies(), date.today().toordinal())),
     ]
     if JoobleScraper.available():
         scraper_classes.append(JoobleScraper)
