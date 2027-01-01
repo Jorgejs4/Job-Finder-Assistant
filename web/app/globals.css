@@ -36,3 +36,4 @@ a.nav,a.button{text-decoration:none;display:inline-block}.nav{font-size:inherit}
 .old-text{white-space:pre-wrap;margin-top:12px}.cv-panel summary{cursor:pointer;font-weight:600}
 /* Botón de día y noche: enseña el modo al que cambia. */
 .userbox button{white-space:nowrap}.theme-toggle .to-light,:root[data-theme=dark] .theme-toggle .to-dark{display:none}:root[data-theme=dark] .theme-toggle .to-light{display:inline}
+.offer-summary{white-space:pre-line}.button+.actions,.actions+.button{margin-top:10px}

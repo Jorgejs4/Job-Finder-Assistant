@@ -57,6 +57,7 @@ export const interviewSchema = z.object({
   preparation_tips: z.array(required.max(600)).max(8),
 });
 
+export const summarySchema = z.object({ summary: z.string().max(1500) });
 export const companySchema = z.object({ name: z.string().max(120), about: z.string().max(1200) });
 export type CompanyNews = { title: string; link: string; source: string; date: string };
 export type CompanyResearch = { name: string; about: string; news: CompanyNews[] | null };
