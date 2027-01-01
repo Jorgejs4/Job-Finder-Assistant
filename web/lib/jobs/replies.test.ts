@@ -1,35 +1,33 @@
 import { describe, expect, it } from "vitest";
-import type { Generate } from "../cv/gemini";
-import { companyKey, mentions, propose, toSend, type Mail } from "./replies";
-import { classifyMails } from "./replies-ai";
+import { companyKey, mailStatus, mentions, repliesFor, type Mail } from "./replies";
 import type { Job } from "./types";
 
 const job = (status: string, company = "Acme Labs S.L.") => ({ id: "1", title: "Data", company, status, archived: false }) as Job;
 const mail = (text: string, from = "RRHH <rrhh@acmelabs.com>", date = 1): Mail => ({ id: `${date}`, from, subject: "Tu candidatura", date, text });
 
 describe("respuestas en el correo", () => {
-  it("solo envía correos de la empresa, recortados y sin direcciones ni teléfonos", () => {
+  it("reconoce las frases habituales y no confunde un acuse de recibo o un consejo con una cita", () => {
+    const cases: [string, string | null][] = [
+      ["Lamentamos comunicarte que no seguiremos tras la entrevista.", "Rechazado"],
+      ["Hemos decidido continuar con otros candidatos.", "Rechazado"],
+      ["The position has been filled.", "Rechazado"],
+      ["¿Tienes disponibilidad el jueves para una llamada?", "Entrevista"],
+      ["Please complete the online assessment before Monday.", "Entrevista"],
+      ["We are delighted to offer you the position.", "Oferta"],
+      ["Si tu perfil encaja, te llamaremos para una entrevista.", null],
+      ["Cómo preparar tu entrevista de trabajo: 10 trucos.", null],
+      ["Tu solicitud se ha enviado correctamente.", null],
+    ];
+    for (const [text, status] of cases) expect([text, mailStatus("", text)]).toEqual([text, status]);
+  });
+  it("busca la empresa sin la forma jurídica y en el dominio", () => {
     expect(companyKey("Acme Labs, S.L.")).toBe("acme labs");
     expect(mentions(job("Aplicado"), mail("Hola"))).toBe(true);
     expect(mentions(job("Aplicado"), mail("Hola", "otra@empresa.com"))).toBe(false);
-    const sent = toSend(job("Aplicado"), mail(`Escribe a ana@acme.com o llama al +34 600 11 22 33. ${"x".repeat(3000)}`));
-    expect(sent.text).toContain("Escribe a @acme.com o llama al [número].");
-    expect(sent.from).toBe("RRHH <@acmelabs.com>");
-    expect(sent.text).toHaveLength(1500);
   });
-  it("usa lo que dice Gemini, sin ir hacia atrás", async () => {
-    const generate = (async () => ({ results: [{ n: 0, status: "Entrevista", quote: "a" }, { n: 1, status: "Rechazado", quote: "b" }, { n: 2, status: "Ninguno", quote: "" }] })) as unknown as Generate;
-    const mails = [mail("a"), mail("b", undefined, 2), mail("c", undefined, 3)];
-    const statuses = await classifyMails(generate, mails.map((item) => toSend(job("Aplicado"), item)));
-    expect(statuses).toEqual({ "1:1": "Entrevista", "1:2": "Rechazado", "1:3": null });
-    expect(propose(job("Aplicado"), mails, statuses)?.status).toBe("Rechazado");
-    expect(propose(job("Entrevista"), [mails[0]], statuses)).toBeNull();
-  });
-  it("no se fía de Gemini si la frase no está en el correo o la buena noticia es condicional", async () => {
-    const texts = ["Si tu perfil encaja, te llamaremos para una entrevista.", "Hemos recibido tu solicitud.", "¿Puedes el martes para una entrevista?"];
-    const quotes = ["te llamaremos para una entrevista", "queremos entrevistarte", "¿Puedes el martes para una entrevista?"];
-    const generate = (async () => ({ results: quotes.map((quote, n) => ({ n, status: "Entrevista", quote })) })) as unknown as Generate;
-    const statuses = await classifyMails(generate, texts.map((text, n) => toSend(job("Aplicado"), mail(text, undefined, n + 1))));
-    expect(Object.values(statuses)).toEqual([null, null, "Entrevista"]);
+  it("enseña también lo que no reconoce, lo reconocido primero y sin ir hacia atrás", () => {
+    const mails = [mail("Nos vemos el miércoles.", undefined, 3), mail("Lamentamos no continuar.", undefined, 2), mail("Nada", "otra@empresa.com", 4)];
+    expect(repliesFor(job("Aplicado"), mails).map((r) => [r.mail.id, r.status])).toEqual([["2", "Rechazado"], ["3", null]]);
+    expect(repliesFor(job("Entrevista"), [mail("¿Tienes disponibilidad para una entrevista?")])[0].status).toBeNull();
   });
 });
