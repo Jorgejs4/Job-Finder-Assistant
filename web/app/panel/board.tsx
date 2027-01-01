@@ -5,6 +5,7 @@ import { STATUSES, type Job, type Status } from "../../lib/jobs/types";
 import { day, plural, type Application, type Patch } from "./data";
 import Detail from "./detail";
 import { Choice } from "./offers";
+import Replies from "./replies";
 
 type Props = { jobs: Job[]; loading: boolean; applications: Record<string, Application>; update: (job: Job, patch: Patch) => Promise<boolean>; goToOffers: () => void };
 
@@ -16,6 +17,7 @@ export default function Board({ jobs, loading, applications, update, goToOffers 
   if (open) return <div className="cv-panel detail-page"><Detail key={open.id} job={open} application={applications[open.id]} onClose={() => setOpenId(null)} onUpdate={(patch) => update(open, patch)} onArchive={(reason) => { setOpenId(null); void update(open, { archived: true, reason }); }} /></div>;
   if (!mine.length) return <div className="placeholder">{loading ? "Cargando candidaturas…" : <><h2>Aún no sigues ninguna oferta</h2><p>Cambia el estado de una oferta a «Interesado» o «Aplicado» y aparecerá aquí.</p><button className="button primary" onClick={goToOffers}>Ver mis ofertas</button></>}</div>;
   return <>
+    <Replies jobs={jobs} applications={applications} update={update} />
     {late.length > 0 && <div className="warning-box">{plural(late.length, "candidatura lleva", "candidaturas llevan")} {REMINDER_DAYS} días o más sin respuesta. Es buen momento para escribirles.</div>}
     <div className="board">{STATUSES.slice(1).map((status) => {
       const column = mine.filter((job) => job.status === status);
