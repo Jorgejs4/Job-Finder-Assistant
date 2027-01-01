@@ -82,8 +82,10 @@ for(const [name,vp] of Object.entries(VPS)){ const {page:p,errors,log}=await ope
   await T('ya enviada + deshacer',async()=>{await btn('Ya la he enviado').click();await see(/Está en Candidaturas/);await btn('Deshacer').click()});
   await go(`/ofertas/${id(1)}/cv`);
   await T('studio carta/idioma/versiones',async()=>{await p.getByRole('tab',{name:'Carta'}).click();await p.waitForTimeout(500);if(await btn('Crear Carta').count())await btn('Crear Carta').click();await p.getByLabel('Párrafo 1').waitFor();await p.getByRole('tab',{name:'CV'}).click();await btn(/Versiones/).click()});
+  await T('diseño del PDF',async()=>{await p.getByLabel('Diseño del PDF').selectOption('compacto');await dl(()=>btn('Descargar PDF').click())});
   await T('studio editar/guardar/ajustar',async()=>{await btn('Generar de nuevo').click();await p.waitForTimeout(400);await p.getByRole('textbox',{name:'Perfil'}).fill('Nuevo perfil');await btn('Guardar versión').click();await p.getByLabel('Pide un cambio').fill('Más corto');await btn('Ajustar').click();await p.waitForTimeout(300)});
   await go('/mi-cv');
+  await T('revisión del CV',async()=>{await p.getByText(/Revisión del CV/).click();await p.locator('details[open] ul, details[open] p').first().waitFor()});
   await T('micv añadir y guardar',async()=>{await btn('Añadir experiencia').click();await p.getByLabel('Puesto').last().fill('X');await btn('Guardar borrador').click();await see('Borrador guardado')});
   await T('micv repos',async()=>{await btn('Buscar repos públicos').click();await btn('Añadir al CV').click()});
   await T('micv tecnología del repo',async()=>{await btn('+ TypeScript').click();await btn('+ TypeScript').waitFor({state:'detached'})});

@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, json } from "../../lib/api";
+import { reviewCv } from "../../lib/cv/review";
 import type { BaseRow } from "../../lib/cv/repository";
 import type { BaseCv, Claim } from "../../lib/cv/types";
 import { TextArea, TextField } from "../fields";
@@ -110,6 +111,7 @@ export default function BaseCvEditor({ email }: { email: string }) {
     {warnings.length > 0 && <div className="warning-box" role="status"><strong>Comprueba estas cifras: no aparecen igual en tu archivo</strong><ul>{warnings.map((w, i) => <li key={i}><b>{w.value}</b> · …{w.excerpt}…</li>)}</ul></div>}
     {cv && <>
       {pending && loaded?.confirmed && <p className="notice">Tienes cambios sin confirmar. Hasta que confirmes, se usa tu CV anterior.</p>}
+      <Review tips={reviewCv(cv)} />
       <fieldset className="cv-form" disabled={!!busy}>
         <section className="cv-panel"><h2>Datos personales</h2>
           <div className="photo-row">
@@ -143,6 +145,10 @@ export default function BaseCvEditor({ email }: { email: string }) {
       </fieldset></>}
   </Shell>;
 }
+
+/** Se recalcula mientras escribes. */
+const Review = ({ tips }: { tips: string[] }) => <details className="cv-panel"><summary>Revisión del CV: {tips.length ? `${tips.length} ${tips.length === 1 ? "cosa" : "cosas"} que mejorar` : "nada que señalar"}</summary>
+  {tips.length ? <ul>{tips.map((tip) => <li key={tip}>{tip}</li>)}</ul> : <p className="muted">Tiene lo básico que se revisa. Léelo antes de confirmarlo.</p>}</details>;
 
 /** Guarda el texto tal como se escribe para no perder la coma mientras se añade otra habilidad. */
 function SkillRow({ category, skills, onChange, onRemove }: { category: string; skills: string[]; onChange: (category: string, value: string) => void; onRemove: () => void }) {

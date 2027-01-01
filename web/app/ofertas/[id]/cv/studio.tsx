@@ -18,6 +18,9 @@ export default function Studio({ email, jobId }: { email: string; jobId: string 
   const [pasted, setPasted] = useState("");
   const [askOffer, setAskOffer] = useState(false);
   const [showVersions, setShowVersions] = useState(false);
+  const [design, setDesign] = useState("clasico");
+  useEffect(() => { setDesign(localStorage.getItem("cv-design") ?? "clasico"); }, []);
+  const chooseDesign = (value: string) => { setDesign(value); localStorage.setItem("cv-design", value); };
   const url = `/api/jobs/${jobId}/documents`;
   const doc = current(state);
   const claims = liveClaims(state);
@@ -115,6 +118,7 @@ export default function Studio({ email, jobId }: { email: string; jobId: string 
         <div className="tabs" role="tablist">{(Object.keys(KINDS) as (keyof typeof KINDS)[]).map((k) => <button key={k} role="tab" aria-selected={kind === k} disabled={!!busy} onClick={() => { dispatch({ type: "tab", kind: k }); setShowVersions(false); }}>{KINDS[k]}</button>)}</div>
         <label className="inline-field">Idioma<select value={language} disabled={!!busy} onChange={(e) => setLanguage(e.target.value as Language)}><option value="es">Español</option><option value="en">Inglés</option></select></label>
         <button className={`button ${doc ? "secondary" : "primary"}`} disabled={!!busy} onClick={generate}>{busy === "generate" ? "Generando…" : doc ? "Generar de nuevo" : `Crear ${KINDS[kind]}`}</button>
+        {kind === "cv" && <label className="inline-field">Diseño del PDF<select value={design} onChange={(e) => chooseDesign(e.target.value)}><option value="clasico">Clásico</option><option value="compacto">Compacto</option><option value="sobrio">Sobrio (sin foto)</option></select></label>}
         {versions.length > 0 && <button className="link-button" aria-expanded={showVersions} onClick={() => setShowVersions(!showVersions)}>Versiones ({versions.length})</button>}
       </div>
       {askOffer && <div className="cv-panel"><TextArea label="Descripción completa de la oferta" value={pasted} onChange={setPasted} placeholder="Pega aquí el texto de la oferta" />
