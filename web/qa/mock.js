@@ -1,0 +1,2 @@
+const u={id:"00000000-0000-4000-8000-000000000001",aud:"authenticated",role:"authenticated",email:"prueba@example.com",app_metadata:{},user_metadata:{},created_at:"2026-01-01T00:00:00Z"};
+require("http").createServer((q,r)=>{r.setHeader("content-type","application/json");r.setHeader("access-control-allow-origin","*");r.setHeader("access-control-allow-headers","*");r.end(JSON.stringify(q.url.startsWith("/auth/v1/user")?u:{}))}).listen(54321);
