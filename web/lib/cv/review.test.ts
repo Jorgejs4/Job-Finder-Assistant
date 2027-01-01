@@ -17,4 +17,8 @@ describe("revisión del CV", () => {
       experience: [{ id: "1", role: "Dev", company: "", period: "", bullets: ["Muy larga ".repeat(30)] }, { id: "2", role: "Soporte", company: "", period: "2023", bullets: [] }] }).join(" ");
     for (const part of ["600", "cifra", "más de 200", "sin fechas: Dev", "sin tareas: Soporte", "repetidas: sql"]) expect(tips).toContain(part);
   });
+  it("avisa si el resumen es corto o no hay experiencia ni proyectos", () => {
+    const tips = reviewCv({ ...good, summary: "Soy dev.", experience: [], projects: [] }).join(" ");
+    for (const part of ["muy corto", "experiencia o algún proyecto"]) expect(tips).toContain(part);
+  });
 });
