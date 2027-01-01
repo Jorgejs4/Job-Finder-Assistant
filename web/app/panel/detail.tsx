@@ -2,6 +2,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api, json } from "../../lib/api";
 import type { Discard } from "../../lib/jobs/discards";
+import type { CompanyResearch } from "../../lib/cv/types";
 import { followUpMessage } from "../../lib/jobs/follow-up";
 import { groupRequirements, toRequirements } from "../../lib/jobs/requirements";
 import { isDue, waitingDays } from "../../lib/jobs/query";
@@ -16,6 +17,7 @@ type Prep = { technical_questions?: Question[]; behavioral_questions?: Question[
 type Extra = {
   description?: string; canonical_url?: string; advice?: string; letter?: string; experience?: number; requirements?: unknown; /** Lo que se parece el puesto a tu perfil, sin contar los requisitos. */ affinity?: number | null;
   interview?: Prep | null;
+  research?: CompanyResearch | null;
   company_profile?: { name?: string; industry?: string; size?: string; culture?: string; salary_range?: string; pros?: string[]; cons?: string[]; recommendation?: string } | null;
   projects?: { matching_projects?: string[]; missing_project_types?: string[]; project_advice?: string } | null;
 };
@@ -70,10 +72,7 @@ export default function Detail({ job, application, onClose, onUpdate, onArchive 
       {extra.advice && <section><h3>Cómo presentarte</h3><p>{extra.advice}</p></section>}
       <section><h3>Descripción</h3><p>{extra.description || "El portal no publicó la descripción."}</p></section>
       <Interview key={job.id} jobId={job.id} saved={extra.interview} expanded={job.status === "Entrevista"} />
-      {company && <Fold title="Sobre la empresa">
-        <dl className="facts"><Fact name="Sector">{company.industry}</Fact><Fact name="Tamaño">{company.size}</Fact><Fact name="Salarios">{company.salary_range}</Fact></dl>
-        {company.culture && <p>{company.culture}</p>}<List title="A favor" items={company.pros} /><List title="A tener en cuenta" items={company.cons} />{company.recommendation && <p>{company.recommendation}</p>}
-        <p className="muted">Lo ha deducido la IA a partir de la oferta. Compruébalo antes de decidir.</p></Fold>}
+      <Company key={`c${job.id}`} jobId={job.id} company={job.company} saved={extra.research} guess={company} />
       {projects && <Fold title="Tus proyectos para esta oferta"><List title="Los que encajan" items={projects.matching_projects} /><List title="Los que te faltan" items={projects.missing_project_types} />{projects.project_advice && <p>{projects.project_advice}</p>}</Fold>}
       {extra.letter && <Fold title="Carta anterior"><p>{extra.letter}</p></Fold>}
     </>}
@@ -108,6 +107,35 @@ function Interview({ jobId, saved, expanded }: { jobId: string; saved?: Prep | n
     <Questions title="Preguntas técnicas" items={prep.technical_questions} /><Questions title="Preguntas sobre ti" items={prep.behavioral_questions} />
     <List title="Temas que repasar" items={prep.key_topics} /><List title="Consejos" items={prep.preparation_tips} />
     {failed}<button className="link-button" disabled={busy} onClick={() => void create()}>{busy ? "Creando…" : "Volver a crear"}</button></details>;
+}
+
+function Company({ jobId, company, saved, guess }: { jobId: string; company: string; saved?: CompanyResearch | null; guess: Extra["company_profile"] }) {
+  const [found, setFound] = useState<CompanyResearch | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const research = found ?? saved, name = research?.name || company;
+  async function search() {
+    setBusy(true); setError("");
+    try { setFound((await api<{ research: CompanyResearch }>(`/api/jobs/${jobId}/company`, json("POST", {}))).research); }
+    catch (e) { setError((e as Error).message); }
+    setBusy(false);
+  }
+  const button = (label: string, style: string) => <button className={style} disabled={busy} onClick={() => void search()}>{busy ? "Buscando…" : label}</button>;
+  const links: [string, string][] = [["Buscar su web", `https://www.google.com/search?q=${encodeURIComponent(name)}`], ["Ver en LinkedIn", `https://www.linkedin.com/search/results/companies/?keywords=${encodeURIComponent(name)}`], ["Más noticias", `https://news.google.com/search?q=${encodeURIComponent(`"${name}"`)}&hl=es&gl=ES&ceid=ES:es`]];
+  return <section><h3>Sobre la empresa</h3>
+    {!research && <><p>A qué se dedica y noticias recientes, para preparar la carta y la entrevista.</p>{button("Buscar información", "button secondary")}</>}
+    {error && <p className="error" role="alert">{error}</p>}
+    {research && <>
+      <p>{research.about || "La oferta no cuenta a qué se dedica."}</p>
+      <h4>Noticias del último año</h4>
+      {research.news === null ? <p className="muted">No se han podido consultar ahora. Prueba más tarde.</p>
+        : research.news.length ? <><ul className="news">{research.news.map((item) => <li key={item.link}><a href={webLink(item.link)} target="_blank" rel="noreferrer">{item.title}</a> <span className="muted">{[item.source, item.date && new Date(item.date).toLocaleDateString("es-ES")].filter(Boolean).join(", ")}</span></li>)}</ul><p className="muted">Comprueba que hablan de esta empresa y no de otra con un nombre parecido.</p></>
+          : <p className="muted">{research.name ? "No hay noticias que la nombren." : "La oferta no dice qué empresa es."}</p>}
+      {button("Volver a buscar", "link-button")}</>}
+    {name && <div className="actions">{links.map(([label, href]) => <a className="button secondary" key={label} href={href} target="_blank" rel="noreferrer">{label}</a>)}</div>}
+    {guess && <Fold title="Estimación anterior de la IA">
+      <dl className="facts"><Fact name="Sector">{guess.industry}</Fact><Fact name="Tamaño">{guess.size}</Fact><Fact name="Salarios">{guess.salary_range}</Fact></dl>
+      {guess.culture && <p>{guess.culture}</p>}<List title="A favor" items={guess.pros} /><List title="A tener en cuenta" items={guess.cons} />{guess.recommendation && <p>{guess.recommendation}</p>}
+      <p className="muted">Lo dedujo la IA a partir de la oferta. Compruébalo antes de decidir.</p></Fold>}
+  </section>;
 }
 
 const Fact = ({ name, children }: { name: string; children: ReactNode }) => (children ? <div><dt>{name}</dt><dd>{children}</dd></div> : null);
