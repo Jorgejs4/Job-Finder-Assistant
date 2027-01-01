@@ -254,12 +254,6 @@ describe("Estudio de CV", () => {
     expect((await call("documents/[id]/pdf", "GET")).status).toBe(404);
     expect(state.generate).not.toHaveBeenCalled();
   });
-  it("clasificar correos cuenta para el límite diario", async () => {
-    expect((await call("replies", "POST", { mails: "x" })).status).toBe(400);
-    vi.stubEnv("CV_STUDIO_DAILY_LIMIT", "0");
-    expect((await call("replies", "POST", { mails: [{ id: "m1", offer: "Dev en Acme", from: "a@acme.es", subject: "Hola", text: "Gracias" }] })).status).toBeGreaterThanOrEqual(400);
-    expect(state.generate).not.toHaveBeenCalled();
-  });
 });
 
 describe("entrada", () => {

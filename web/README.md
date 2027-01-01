@@ -63,7 +63,7 @@ Lo que eliges se guarda en `user_profiles.preferences.notify` (`telegram_chat` y
 
 ## Respuestas en Gmail
 
-En «Candidaturas», **Buscar respuestas en Gmail** busca correos de las empresas a las que te has apuntado y propone pasar la candidatura a Entrevista, Oferta o Rechazado. No cambia nada sin que lo confirmes. Pide el permiso `gmail.readonly` desde el navegador. Quien decide qué anuncia cada correo es **Gemini** (`lib/jobs/replies-ai.ts`): solo de los correos que nombran a una de tus empresas se envía remitente, asunto y los primeros 1.500 caracteres, sin direcciones completas ni teléfonos. El servidor no los guarda. Cada búsqueda con correos cuenta como un uso del límite diario del Estudio y exige que tu correo esté en `CV_STUDIO_ALLOWED_EMAILS`.
+En «Candidaturas», **Buscar respuestas en Gmail** busca correos de las empresas a las que te has apuntado y los enseña para pasar la candidatura a Entrevista, Oferta o Rechazado. No cambia nada sin que lo confirmes. Pide el permiso `gmail.readonly` desde el navegador: el correo se revisa en tu dispositivo, no pasa por el servidor ni se guarda. No usa IA: unas frases habituales (`lib/jobs/replies.ts`) sugieren la fase, y los correos que no reconocen se enseñan igual para que decidas tú.
 
 En [Google Cloud Console](https://console.cloud.google.com/), en el mismo proyecto que usa Supabase para entrar con Google:
 

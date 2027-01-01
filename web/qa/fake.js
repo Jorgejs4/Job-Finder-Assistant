@@ -20,7 +20,6 @@ async function fake(page,{n=600}={}){
     if(p==='/api/jobs'){const j={...jobs[0],id:id(9999),title:body.title};jobs.push(j);return ok({id:j.id});}
     if(p==='/api/panel') return m==='GET'?ok({workflow:cfg,applications:apps,internships:true,schedule:{next_run_at:iso(-1),enabled:true},runs:[{id:'r1',status:'completed',started_at:iso(1),finished_at:iso(0.98),stats:{found:300,new:12,analyzed:12},errors:[]},{id:'r2',status:'failed',started_at:iso(2),finished_at:iso(1.99),stats:null,errors:['Gemini sin cuota']}],skills:['Python','SQL']}):ok({ok:true});
     if(p==='/api/workflows'){ if(m==='POST'){run={id:'r9',status:'queued',started_at:new Date().toISOString(),finished_at:null,stats:null,errors:null};return ok({run});} return ok({run,schedule:{next_run_at:iso(-1),enabled:true}});}
-    if(p==='/api/replies') return ok({statuses:Object.fromEntries(body.mails.map(m=>[m.id,'Entrevista']))});
     if(p==='/api/jobs/check') return ok({states:{},checkedAt:iso(0)});
     if(p==='/api/jobs/refilter') return ok({archived:3,restored:1,reasons:[{name:'Fuera de tus ubicaciones',count:3}]});
     if(p==='/api/telegram'){ if(m==='POST'){ if(body.action==='connect')tg.connected=true; if(body.action==='disconnect')tg.connected=false; if(body.action==='min_score')tg.min_score=body.value;} return ok(tg);}
